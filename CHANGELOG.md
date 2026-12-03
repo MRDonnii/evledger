@@ -4,6 +4,13 @@ What changed in each version of EV Ledger. A new version in `manifest.json` on `
 with its section below as the release notes. Versions before 0.7.2: see the
 [releases](https://github.com/MRDonnii/evledger/releases).
 
+## [0.16.3] - 2026-12-03
+
+### Added
+- WebSocket command `evledger/history`: every logged charge and trip, newest first, optionally for a period
+  (`start` / `end`) and capped by `limit`. The sensors still carry only the latest 20; dashboards use this for a full
+  history view.
+
 ## [0.16.2] - 2026-11-22
 
 ### Changed

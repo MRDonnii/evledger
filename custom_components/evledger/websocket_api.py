@@ -23,6 +23,7 @@ MAX_RADIUS_KM = 25
 @callback
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_chargers)
+    websocket_api.async_register_command(hass, ws_history)
 
 
 @websocket_api.websocket_command({
@@ -44,4 +45,44 @@ async def ws_chargers(hass: HomeAssistant, connection: websocket_api.ActiveConne
         "stations": stations, "open_charge_map": bool(coordinator.ocm_api_key), "currency": coordinator.currency,
         "default_price": coordinator.public_default_price(),
         "afir": afir(hass).status(coordinator.afir_credentials),
+    })
+
+
+MAX_HISTORY_ITEMS = 5000
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "evledger/history",
+    vol.Required("entity_id"): str,
+    vol.Optional("start"): str,
+    vol.Optional("end"): str,
+    vol.Optional("limit", default=2000): vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_HISTORY_ITEMS)),
+})
+@callback
+def ws_history(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """Every logged charge and trip of the car, newest first, for a dashboard's history view (Claude AI, 2026-12-03; user:
+    "en Tesla-side … hvad vi har brugt, og hvornår det er blevet brugt … og alt, hvad der nu er at finde"). The sensors only
+    carry the latest 20. `start` / `end` (ISO dates or times) narrow it to a period; `limit` caps each list."""
+    entry = er.async_get(hass).async_get(msg["entity_id"])
+    coordinator = hass.data.get(DOMAIN, {}).get(entry.config_entry_id) if entry else None
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", f"{msg['entity_id']} is not an EV Ledger entity")
+        return
+    start, end, limit = msg.get("start"), msg.get("end"), msg["limit"]
+
+    def keep(item: dict[str, Any]) -> bool:
+        when = str(item.get("started_at") or "")
+        return (not start or when >= start) and (not end or when < end)
+
+    def newest_first(items: list[Any]) -> list[dict[str, Any]]:
+        rows = [item.to_dict() for item in items]
+        rows = [row for row in rows if keep(row)]
+        rows.sort(key=lambda row: str(row.get("started_at") or ""), reverse=True)
+        return rows[:limit]
+
+    charges = newest_first(coordinator.store.charges)
+    trips = newest_first(coordinator.store.trips)
+    connection.send_result(msg["id"], {
+        "charges": charges, "trips": trips, "currency": coordinator.currency,
+        "total_charges": len(coordinator.store.charges), "total_trips": len(coordinator.store.trips),
     })
