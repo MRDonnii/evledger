@@ -28,3 +28,11 @@ def test_guess_variant_from_range():
     assert vehicles.guess("Model Y", 250, 50).key == "model_y_juniper_lr"
     assert vehicles.guess("Model 3").family == "Model 3"
     assert vehicles.guess("Leaf", 200, 80) is None
+
+
+def test_mercedes_eqa_family_and_default():
+    assert vehicles.family_of("EQA 250") == "EQA"
+    assert vehicles.family_of("EQA 350 4MATIC") == "EQA"
+    assert vehicles.guess("EQA 250").capacity_kwh == 66.5
+    assert vehicles.guess("EQA 250+", 540, 90).key == "eqa_250_plus"
+    assert vehicles.guess("EQA 250").chemistry == "nmc"

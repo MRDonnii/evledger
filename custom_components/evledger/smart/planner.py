@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
@@ -135,13 +136,17 @@ ASKED_ONCE = frozenset({"price", "cap"})
 
 PLUGGED_STATES = (STATE_ON, "true", "plugged", "connected", "plugged_in")
 # The car's own charge limit (a number on the car's device): Tesla Custom "_charge_limit", Tesla Fleet,
-# Teslemetry and Tessie "charge_state_charge_limit_soc".
-CHARGE_LIMIT_SUFFIXES = ("_charge_limit", "charge_limit_soc")
+# Teslemetry and Tessie "charge_state_charge_limit_soc", MercedesME 2020 (mbapi2020) "<vin>_max_soc".
+CHARGE_LIMIT_SUFFIXES = ("_charge_limit", "charge_limit_soc", "_max_soc")
 # The car's own plug sensor: Tesla Fleet / Teslemetry / Tessie "charge cable", Tesla Custom "charger", Tesla BLE
 # "charger connected".
 CAR_PLUG_SUFFIXES = ("charge_state_conn_charge_cable", "_charger", "_charger_connected")
-# The car's own "full at" time: Tesla Custom, and Tesla Fleet / Teslemetry / Tessie.
-CAR_FULL_SUFFIXES = ("_time_charge_complete", "charge_state_minutes_to_full_charge")
+# MercedesME 2020's "Charge Coupler AC Status" is a sensor with a number: 0 plugged on both sides, 1 plugged on the
+# car's side only (the car has the cable), 2 not plugged, 3 unknown, 4 unknown (defect). 0 and 1 mean plugged in.
+CAR_PLUG_NUMBER_SUFFIXES = ("_chargecoupleracstatus",)
+CAR_PLUG_NUMBERS = (0.0, 1.0)
+# The car's own "full at" time: Tesla Custom, Tesla Fleet / Teslemetry / Tessie, MercedesME 2020 "End of charge".
+CAR_FULL_SUFFIXES = ("_time_charge_complete", "charge_state_minutes_to_full_charge", "_endofchargetime")
 HOLD_MODES = (MODE_SMART, MODE_FIXED, MODE_PRICE_CAP)
 LOOKUP_RETRY = timedelta(minutes=5)
 
@@ -820,10 +825,18 @@ class ChargePlanner:
                 same_car = same_car_devices(devices, car)
                 found = [other.entity_id for device_id in same_car
                          for other in er.async_entries_for_device(registry, device_id)
-                         if other.domain == "binary_sensor" and not other.disabled_by
-                         and other.unique_id.endswith(CAR_PLUG_SUFFIXES)]
+                         if not other.disabled_by
+                         and ((other.domain == "binary_sensor" and other.unique_id.endswith(CAR_PLUG_SUFFIXES))
+                              or (other.domain == "sensor" and other.unique_id.endswith(CAR_PLUG_NUMBER_SUFFIXES)))]
             self._plug_ids = found
         return self._plug_ids
+
+    def _says_plugged(self, entity_id: str, value: str) -> bool:
+        """Whether one plug sensor's state means plugged in (a number for MercedesME 2020's coupler status)."""
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is not None and entry.domain == "sensor" and entry.unique_id.endswith(CAR_PLUG_NUMBER_SUFFIXES):
+            return finite(value) in CAR_PLUG_NUMBERS
+        return value.lower() in PLUGGED_STATES
 
     def car_plug_state(self) -> tuple[bool | None, datetime | None]:
         """Whether the car itself says it is plugged in (the chosen plug sensor, else its own ones), and since when."""
@@ -833,7 +846,7 @@ class ChargePlanner:
             state = self.hass.states.get(entity_id)
             if state is None or state.state in ("unknown", "unavailable", ""):
                 continue
-            known.append((state.state.lower() in PLUGGED_STATES, state.last_changed))
+            known.append((self._says_plugged(entity_id, state.state), state.last_changed))
         if not known:
             return None, None
         plugged = [changed for value, changed in known if value]
@@ -903,6 +916,9 @@ class ChargePlanner:
         if (value := finite(target)) is None:
             return True
         value = min(max(value, low), high)
+        step = finite(state.attributes.get("step"))
+        if step is not None and step > 1:  # MercedesME 2020 takes steps of 10 %: up, so the car does not stop early
+            value = min(low + math.ceil((value - low) / step - 1e-9) * step, high)
         if (now := finite(state.state)) is not None and abs(now - value) < 0.5:
             return True  # (unknown while the car sleeps: set it anyway)
         try:

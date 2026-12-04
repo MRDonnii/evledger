@@ -4,6 +4,15 @@ What changed in each version of EV Ledger. A new version in `manifest.json` on `
 with its section below as the release notes. Versions before 0.7.2: see the
 [releases](https://github.com/MRDonnii/evledger/releases).
 
+## [0.16.4] - 2026-12-04
+
+### Added
+- Mercedes-Benz cars through [MercedesME 2020](https://github.com/ReneNulschDE/mbapi2020) (`mbapi2020`): picked as a
+  vehicle device like the Teslas (battery, odometer, position, charging, lock), found as the same car by the VIN, its
+  maximum charge SoC number used as the car's charge limit (in steps of 10 %, up), its charge coupler status as the
+  plug sensor and its "End of charge" time as the car's full-at time. EQA models (66.5 and 70.5 kWh, NMC) in the model
+  list. MercedesME 2020 has no start/stop-charging command: control the charging with the charger.
+
 ## [0.16.3] - 2026-12-03
 
 ### Added

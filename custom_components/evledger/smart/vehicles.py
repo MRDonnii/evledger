@@ -1,4 +1,4 @@
-"""Tesla models: usable battery, typical consumption and rated range, so the plan fits the car.
+"""Tesla (and Mercedes EQA) models: usable battery, typical consumption and rated range, so the plan fits the car.
 
 Figures are typical values for the model year range, not exact for every car: capacity is the usable
 battery when new, consumption a realistic mixed-driving average and range the EPA rated range. The
@@ -59,6 +59,11 @@ VEHICLES: tuple[Vehicle, ...] = (
     Vehicle("cybertruck_rwd", "Cybertruck RWD (2025–)", "Cybertruck", 92, 270, 563, "cybertruck", "nmc"),
     Vehicle("cybertruck_awd", "Cybertruck AWD (2024–)", "Cybertruck", 123, 285, 512, "cybertruck", "nmc"),
     Vehicle("cybertruck_cyberbeast", "Cybertruck Cyberbeast (2024–)", "Cybertruck", 123, 300, 483, "cybertruck", "nmc"),
+    # Mercedes-Benz EQA (MercedesME 2020 reports the model on the device, e.g. "EQA 250"). Public figures (Mercedes-Benz
+    # press data): 66.5 kWh usable of 70.5 kWh gross until 2023; the 2023 facelift's 250+ has 70.5 kWh usable
+    # (~560 km WLTP). The 4MATIC cars share the battery of their year (WLTP ~420 km). Consumption is a realistic mix.
+    Vehicle("eqa_250", "EQA 250 / 300 4MATIC / 350 4MATIC (2021–2023)", "EQA", 66.5, 175, 426, "mercedes_eqa", "nmc"),
+    Vehicle("eqa_250_plus", "EQA 250+ / 350 4MATIC (2023–)", "EQA", 70.5, 165, 560, "mercedes_eqa", "nmc"),
     Vehicle("roadster", "Roadster (2008–2012)", "Roadster", 53, 135, 393, "roadster"),
 )
 
@@ -80,9 +85,9 @@ def get(key: str | None) -> Vehicle | None:
 
 
 def family_of(device_model: str | None) -> str | None:
-    """Map a device model string ("Model 3", "Tesla Model Y", "model3", "Cybertruck") to a family."""
+    """Map a device model string ("Model 3", "Tesla Model Y", "model3", "Cybertruck", "EQA 250") to a family."""
     text = "".join((device_model or "").lower().split())
-    for family in ("Model 3", "Model Y", "Model S", "Model X", "Cybertruck", "Roadster"):
+    for family in ("Model 3", "Model Y", "Model S", "Model X", "Cybertruck", "Roadster", "EQA"):
         if "".join(family.lower().split()) in text:
             return family
     if text.endswith(("3", "y", "s", "x")) and text[:-1] in ("", "tesla", "teslamodel", "model"):

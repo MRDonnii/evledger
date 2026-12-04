@@ -84,7 +84,8 @@ def _first_matching(
 
 # The official Tesla integrations (Tesla Fleet, Teslemetry, Tessie) name their entities by the car's name and
 # translated labels, but their unique ids end in the Tesla API's field names: "<vin>-charge_state_battery_level".
-TESLA_INTEGRATIONS = ("tesla_custom", "tesla_fleet", "teslemetry", "tessie", "tesla_ble")
+# (mbapi2020 = "MercedesME 2020", a Mercedes-Benz car: Claude AI, 2026-12-04, found the same way as the Teslas.)
+TESLA_INTEGRATIONS = ("tesla_custom", "tesla_fleet", "teslemetry", "tessie", "tesla_ble", "mbapi2020")
 TESLA_API_FIELDS = {
     CONF_BATTERY_ENTITY: (("sensor",), "charge_state_battery_level"),
     CONF_ODOMETER_ENTITY: (("sensor",), "vehicle_state_odometer"),
@@ -105,6 +106,19 @@ TESLA_BLE_KEYS = {
     CONF_CHARGING_BINARY_ENTITY: ("binary_sensor", "_binary_charging"),
     CONF_LOCKED_ENTITY: ("lock", "_lock_doors"),
     CONF_OUTSIDE_TEMP_ENTITY: ("sensor", "_sensor_outside_temp"),
+}
+
+
+# MercedesME 2020 (mbapi2020) names its unique ids slugify("<vin>_<key>"): "<vin>_soc", "<vin>_odometer",
+# "<vin>_chargingactive" (a binary sensor), "<vin>_lock" and "<vin>_tracker" (with the position). The car reports no
+# outside temperature of its own (only as an attribute of the odometer).
+MBAPI2020_KEYS = {
+    CONF_BATTERY_ENTITY: ("sensor", "_soc"),
+    CONF_ODOMETER_ENTITY: ("sensor", "_odometer"),
+    CONF_DEVICE_TRACKER_ENTITY: ("device_tracker", "_tracker"),
+    CONF_CHARGING_BINARY_ENTITY: ("binary_sensor", "_chargingactive"),
+    CONF_LOCKED_ENTITY: ("lock", "_lock"),
+    CONF_OUTSIDE_TEMP_ENTITY: None,
 }
 
 
@@ -132,10 +146,11 @@ def resolve_tesla_vehicle_entities(hass: HomeAssistant, device_id: str) -> dict[
         CONF_OUTSIDE_TEMP_ENTITY: _first_matching(entries, "sensor", "_temperature_outside"),
     }
     every = er.async_entries_for_device(er.async_get(hass), device_id, include_disabled_entities=True)
-    if any(entry.platform == "tesla_ble" for entry in every):
-        return {key: next((entry.entity_id for entry in every if spec and entry.domain == spec[0]
-                           and entry.unique_id.endswith(spec[1]) and not entry.disabled_by), None)
-                for key, spec in TESLA_BLE_KEYS.items()}
+    for platform, keys in (("tesla_ble", TESLA_BLE_KEYS), ("mbapi2020", MBAPI2020_KEYS)):
+        if any(entry.platform == platform for entry in every):
+            return {key: next((entry.entity_id for entry in every if spec and entry.domain == spec[0]
+                               and entry.unique_id.endswith(spec[1]) and not entry.disabled_by), None)
+                    for key, spec in keys.items()}
     return {key: value or _by_api_field(every, *TESLA_API_FIELDS[key]) for key, value in custom.items()}
 
 

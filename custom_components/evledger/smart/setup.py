@@ -98,7 +98,9 @@ def planner_options_from(hass: HomeAssistant, data, smart: dict) -> dict:
     if options[CONF_CHARGER_TYPE] == CHARGER_ZAPTEC and not options.get(CONF_ZAPTEC_MODE_ENTITY) and zaptec_mode:
         options[CONF_ZAPTEC_MODE_ENTITY] = zaptec_mode
     if not options.get(CONF_CAR_PLUGGED_ENTITY):
-        plug = sibling(hass, data[CONF_BATTERY_ENTITY], "binary_sensor", device_class="plug")
+        plug = (sibling(hass, data[CONF_BATTERY_ENTITY], "binary_sensor", device_class="plug")
+                # MercedesME 2020: the charge coupler status is a sensor with a number (0/1 = plugged in)
+                or sibling(hass, data[CONF_BATTERY_ENTITY], "sensor", suffix="_chargecoupleracstatus"))
         if plug:
             options[CONF_CAR_PLUGGED_ENTITY] = plug
     return options

@@ -631,6 +631,11 @@ and the climate (preconditioning) are sent over Bluetooth first (no cloud, at on
 position (its tracker only says whether the car is within range) and "charge energy added", which there is a total over
 all charges. Pair Tesla BLE with *Charging controls* if it should only start/stop charging and set the limit.
 
+**Mercedes-Benz (MercedesME 2020).** A Mercedes with [MercedesME 2020](https://github.com/ReneNulschDE/mbapi2020)
+(`mbapi2020`) is picked as the vehicle device the same way: battery, odometer, position, charging and lock are filled
+in, and the car's maximum charge level (steps of 10 %), plug sensor and "End of charge" time are used by smart
+charging. The integration cannot start or stop charging: control that with the charger (Zaptec etc.).
+
 Every home session that ends also fires the event `evledger_charge_finished` (the vehicle and the
 ledger entry: kWh, price, start and end, battery before and after) for your own automations. It shows in the
 logbook too ("Bil finished charging at home: 7.5 kWh for 12.30 DKK"), as does a tyre change
