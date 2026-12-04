@@ -130,6 +130,17 @@ class PlanSensor(EvSmartChargeListenerEntity, SensorEntity):
                 "car_plugged_in": planner.car_present if planner.controls_charger else None,
                 "trip_active": planner.trip_active,
                 "battery_level_assumed": planner.soc_assumed,
+                # The level the plan uses: the car's reading, or estimated forward from it by the charger's energy
+                # while a late reading is older than 3 minutes; and how old the car's reading is (minutes).
+                "battery_level": planner._battery_soc(),
+                "battery_level_estimated": planner.soc_estimated,
+                "battery_level_age_minutes": (round(planner.soc_age / 60, 1)
+                                              if planner.soc_age is not None else None),
+                # Charge now / Pause chosen while plugged in: held until the car is unplugged ("unplug"), then the
+                # plan in hold_return_mode again. Any choice of plan ends it.
+                "manual_hold": planner.manual_hold,
+                "hold_until": "unplug" if planner.manual_hold else None,
+                "hold_return_mode": planner.hold_previous,
                 "vehicle_model": planner.vehicle.key if planner.vehicle else None,
                 "vehicle_name": planner.vehicle.name if planner.vehicle else None,
                 "vehicle_body": planner.vehicle.body if planner.vehicle else None,

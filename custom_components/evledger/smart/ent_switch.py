@@ -34,7 +34,8 @@ FLAG_ICONS = {"notify_start": "mdi:ev-station", "notify_done": "mdi:battery-chec
               "ask_public_price": "mdi:message-reply-text-outline", "morning_check": "mdi:alarm-check",
               "quiet_night": "mdi:bell-sleep", "week_plan": "mdi:calendar-week",
               "heat_hold": "mdi:car-seat-heater", "tyre_reminder": "mdi:tire",
-              "smart_price_limit": "mdi:cash-lock", "nmc_top_up": "mdi:battery-clock-outline"}
+              "smart_price_limit": "mdi:cash-lock", "nmc_top_up": "mdi:battery-clock-outline",
+              "manual_hold": "mdi:hand-back-right-outline"}
 
 
 class PlanFlag(EvSmartChargeListenerEntity, SwitchEntity, RestoreEntity):
@@ -45,7 +46,7 @@ class PlanFlag(EvSmartChargeListenerEntity, SwitchEntity, RestoreEntity):
         self._attr_icon = FLAG_ICONS[key]
         if key in ("notify_start", "notify_done", "plug_reminder", "learn", "monthly_summary", "low_price_alert",
                    "wait_cheaper_day", "learn_departure", "prefer_green", "ask_public_price", "morning_check",
-                   "quiet_night", "tyre_reminder"):
+                   "quiet_night", "tyre_reminder", "manual_hold"):
             self._attr_entity_category = EntityCategory.CONFIG
 
     async def async_added_to_hass(self) -> None:

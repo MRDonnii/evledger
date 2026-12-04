@@ -60,6 +60,9 @@ CAR_REPORT_GRACE_SECONDS = 240
 # them (with the last known battery level, or an assumed low one, and estimated prices).
 INPUT_WAIT_SECONDS = 600
 ASSUMED_SOC = 20.0
+# A cloud car integration can report the battery level up to an hour late while the car charges: a reading older
+# than this is moved forward by the energy the charger has delivered since (see ChargePlanner._update_soc_estimate).
+SOC_ESTIMATE_AFTER_SECONDS = 180
 # The plan must want charging this long before a start is sent (see control.Controller).
 START_DELAY_SECONDS = 15
 
@@ -95,6 +98,8 @@ CALENDAR_LEAD_MINUTES = 45
 CALENDAR_MARGIN_MINUTES = 10
 # The car's location (from EV Ledger's setup), for the reminder and preconditioning.
 CONF_CAR_TRACKER = "car_tracker"
+# The charger's session energy sensor (kWh) EV Ledger already knows: the battery level is estimated forward from it.
+CONF_CHARGER_ENERGY_ENTITY = "charger_energy_entity"
 # The car's climate entity, when it is not on the battery sensor's device (another car integration sends the
 # commands, e.g. Teslemetry or Tesla Fleet next to Tesla Custom).
 CONF_CAR_CLIMATE = "car_climate_entity"

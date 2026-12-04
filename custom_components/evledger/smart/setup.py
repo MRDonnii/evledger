@@ -15,6 +15,7 @@ from ..const import (
     CONF_SPOT_PRICE_ENTITY,
     CONF_TESLA_MODEL_KEY,
     CONF_ZAPTEC_POWER_ENTITY,
+    CONF_ZAPTEC_SESSION_ENERGY_ENTITY,
 )
 from . import vehicles
 from .const import (
@@ -23,6 +24,7 @@ from .const import (
     CONF_CAPACITY,
     CONF_CAR_PLUGGED_ENTITY,
     CONF_CAR_TRACKER,
+    CONF_CHARGER_ENERGY_ENTITY,
     CONF_CHARGER_TYPE,
     CONF_PRICE_ENTITIES,
     CONF_SMART_CHARGE,
@@ -83,6 +85,8 @@ def planner_options_from(hass: HomeAssistant, data, smart: dict) -> dict:
         options[CONF_CAR_TRACKER] = data[CONF_DEVICE_TRACKER_ENTITY]
     if data.get(CONF_BATTERY_CAPACITY_KWH):
         options[CONF_CAPACITY] = data[CONF_BATTERY_CAPACITY_KWH]
+    if data.get(CONF_ZAPTEC_SESSION_ENERGY_ENTITY):
+        options[CONF_CHARGER_ENERGY_ENTITY] = data[CONF_ZAPTEC_SESSION_ENERGY_ENTITY]
     if options.get(CONF_PRICE_ENTITIES):
         # A Strømligning price sensor picked by hand brings its "tomorrow" sensor along: tomorrow's prices are only
         # there, and without them the night is planned on yesterday's prices (2026-10-15, the brother's ledger).

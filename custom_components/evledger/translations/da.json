@@ -478,6 +478,9 @@
       },
       "nmc_top_up": {
         "name": "Lad det sidste op lige før afgang (NMC)"
+      },
+      "manual_hold": {
+        "name": "Lad nu/Stop gælder til bilen tages fra"
       }
     },
     "button": {

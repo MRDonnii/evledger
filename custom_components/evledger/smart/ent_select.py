@@ -32,6 +32,10 @@ class ChargeModeSelect(EvSmartChargeListenerEntity, SelectEntity, RestoreEntity)
             if before in MODES:
                 self.planner.mode_before_now = before
             self.planner.now_seen_connected = bool(last.attributes.get("now_seen_connected"))
+            # Charge now / Pause held until the car is unplugged, and the plan to go back to then.
+            held, previous = last.attributes.get("manual_hold"), last.attributes.get("hold_previous")
+            if held == last.state and held in MODES and previous in MODES:
+                self.planner.manual_hold, self.planner.hold_previous = held, previous
             blocks = []
             for item in last.attributes.get("planned") or []:
                 try:
@@ -80,6 +84,8 @@ class ChargeModeSelect(EvSmartChargeListenerEntity, SelectEntity, RestoreEntity)
         return {"default_mode": self.planner.default_mode,
                 "mode_before_now": self.planner.mode_before_now,
                 "now_seen_connected": self.planner.now_seen_connected,
+                "manual_hold": self.planner.manual_hold,
+                "hold_previous": self.planner.hold_previous,
                 "last_soc": self.planner.last_soc,
                 "car_limit": self.planner.car_limit(),
                 # Quarters or whole hours: price cards can show the prices the same way.

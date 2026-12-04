@@ -4,6 +4,23 @@ What changed in each version of EV Ledger. A new version in `manifest.json` on `
 with its section below as the release notes. Versions before 0.7.2: see the
 [releases](https://github.com/MRDonnii/evledger/releases).
 
+## [0.17.0] - Unreleased
+
+### Added
+- **The battery level between late car readings.** While the car charges at home and its battery reading is more than
+  3 minutes old (MercedesME 2020 and Tesla Fleet can report it up to an hour late while charging), the level is moved
+  forward by the energy the charger has delivered since the reading (Zaptec's session energy), with the charging
+  efficiency (learned, else 90 %), never above the car's charge limit or 100 %. The plan's remaining energy, the stop
+  at the target and the card's battery level use it; a new reading replaces it at once. `sensor.<car>_charge_status`
+  has `battery_level`, `battery_level_estimated` and `battery_level_age_minutes`. (Claude AI)
+- **Charge now / Pause holds until the car is unplugged**
+  (`switch.<car>_charge_now_stop_holds_until_the_car_is_unplugged`, on by default). Chosen while the car is plugged in,
+  no automatic change moves it (a start from the car's own charging schedule no longer turns Pause into Charge now);
+  unplugged, the plan chosen before comes back (not always the default plan), and Charge now also ends when it has
+  charged the car. Any plan the user chooses, or switching the week plan on, ends it at once. Shown on
+  `sensor.<car>_charge_status` (`manual_hold`, `hold_until: unplug`, `hold_return_mode`) and kept across a restart.
+  (Claude AI)
+
 ## [0.16.4] - 2026-12-04
 
 ### Added

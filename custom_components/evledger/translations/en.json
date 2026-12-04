@@ -478,6 +478,9 @@
       },
       "nmc_top_up": {
         "name": "Charge the last part just before departure (NMC)"
+      },
+      "manual_hold": {
+        "name": "Charge now/Stop holds until the car is unplugged"
       }
     },
     "button": {

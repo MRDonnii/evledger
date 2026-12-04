@@ -32,6 +32,7 @@ from .const import (
     CONF_CAPACITY,
     CONF_CAR_PLUGGED_ENTITY,
     CONF_CAR_TRACKER,
+    CONF_CHARGER_ENERGY_ENTITY,
     CONF_PRICE_ENTITIES,
     CONF_VEHICLE_MODEL,
     CONFIRM_TIMEOUT_MINUTES,
@@ -71,6 +72,7 @@ from .const import (
     LIMIT_LOOK_HOURS,
     MIN_USE_HISTORY_DAYS,
     NOW_DONE_MINUTES,
+    SOC_ESTIMATE_AFTER_SECONDS,
     OUTAGE_MIN_MINUTES,
     START_DELAY_SECONDS,
     STARTUP_GRACE_SECONDS,
@@ -229,7 +231,7 @@ class ChargePlanner:
                                        "ask_public_price": False, "morning_check": False, "quiet_night": True,
                                        "week_plan": False, "heat_hold": False,
                                        "tyre_reminder": False, "smart_price_limit": False,
-                                       "nmc_top_up": False}
+                                       "nmc_top_up": False, "manual_hold": True}
         # Learned departure times ({"history_days", "times"}), the cheaper day waited for, the grid's CO2 forecast,
         # and the ready-by time that just passed with the level the plan aimed at (for the morning check).
         self.learned_departures: dict = {"history_days": 0, "times": None}
@@ -270,6 +272,12 @@ class ChargePlanner:
         # and manual) is chosen; unplugging after that returns to the default plan. Stored with the
         # select entity, so an unplug while Home Assistant was down is noticed too.
         self.now_seen_connected = False
+        # Charge now or Pause chosen by the user while the car is plugged in (with the manual_hold setting on): kept
+        # until the car is unplugged (or, for Charge now, has finished charging), then the plan before it again. No
+        # automatic change (a start from the car or the charger, the default plan following) moves it meanwhile; any
+        # choice by the user ends it at once. Stored with the select entity, so it survives a restart.
+        self.manual_hold: str | None = None
+        self.hold_previous: str | None = None
         # "Charge now" has charged in this run, and since when it has stood finished at the target: then the default
         # plan takes over at once, so a small drop of the battery is topped up by it and not right away at any price.
         self._now_charged = False
@@ -334,6 +342,12 @@ class ChargePlanner:
         # The last battery level seen (restored with the charge mode), used while the car is not reporting.
         self.last_soc: float | None = None
         self.soc_assumed = False
+        # The battery level moved forward from the car's last reading by the energy the charger delivered since (a
+        # cloud car integration can report it up to an hour late while charging): the reading it starts from
+        # ({"soc", "at", "kwh"}), the estimate (None: the reading itself is used) and the reading's age in seconds.
+        self._soc_base: dict | None = None
+        self._soc_estimate: float | None = None
+        self.soc_age: float | None = None
         # The charging periods of the last plan (kept across a restart): followed until the prices are
         # loaded again, so a restart right at the planned start does not lose the start.
         self.restored_blocks: list[tuple[datetime, datetime]] = []
@@ -540,6 +554,8 @@ class ChargePlanner:
         self.week_set = True
         if enabled is not None:
             self.flags["week_plan"] = enabled
+            if enabled and self.manual_hold:
+                self._end_hold("week plan switched on")
         self.async_recalculate()
 
     @callback
@@ -558,6 +574,8 @@ class ChargePlanner:
             self.car_present = True
             self._took_charger()
             self.share.check()
+        if not restore:
+            self._choose_hold(mode)
         if mode != self.mode and not restore:
             if mode == MODE_NOW:
                 self.mode_before_now = self.mode
@@ -574,6 +592,30 @@ class ChargePlanner:
         if not restore:
             self.controller.reset()
         self.async_recalculate()
+
+    def _choose_hold(self, mode: str) -> None:
+        """The user chose a plan: Charge now or Pause while the car is plugged in holds until it is unplugged; any
+        other choice ends a hold."""
+        if mode not in (MODE_NOW, MODE_OFF) or mode == self.default_mode or not self.flags["manual_hold"]:
+            self.manual_hold = self.hold_previous = None
+            return
+        if self.manual_hold is None:
+            if not (self.charger_state in CONNECTED and self.car_present):
+                return  # chosen before plugging in: a temporary plan as before (back to the default after unplug)
+            self.hold_previous = self.mode if self.mode not in (MODE_NOW, MODE_OFF) else self.default_mode
+        self.manual_hold = mode
+
+    def _end_hold(self, why: str) -> None:
+        """The hold is over: back to the plan from before it."""
+        _LOGGER.debug("%s: %s held until now (%s), back to %s", self.entry.title, self.manual_hold, why,
+                      self.hold_previous)
+        self.mode = self.hold_previous or self.default_mode
+        self.manual_hold = self.hold_previous = None
+        self.now_seen_connected = False
+        self._now_charged, self._now_done_since = False, None
+        self._hold_until = None
+        self.awaiting_since = None
+        self.controller.reset()
 
     @callback
     def async_set_default_mode(self, mode: str, restore: bool = False) -> None:
@@ -633,6 +675,10 @@ class ChargePlanner:
             self.week = week_plan.default_week(self.ready_by, self.ready_by_weekend)
             self.week_set = True
         self.flags[key] = value
+        if key == "manual_hold" and not value:
+            self.manual_hold = self.hold_previous = None  # Charge now / Pause as before: until the plan changes
+        elif key == "week_plan" and value and self.manual_hold:
+            self._end_hold("week plan switched on")  # the user's choice: the plan takes over at once
         if key == "learn" and value:
             self.routines.apply_learned()
         self.async_recalculate()
@@ -804,9 +850,59 @@ class ChargePlanner:
 
     # -- plan and control ------------------------------------------------------------------------
 
-    def _battery_soc(self) -> float | None:
+    def _reading(self) -> tuple[float | None, datetime | None]:
+        """The car's own battery level and when it was last reported."""
         state = self.hass.states.get(self.battery_entity)
-        return finite(state.state) if state else None
+        if state is None:
+            return None, None
+        return finite(state.state), getattr(state, "last_reported", None) or state.last_updated
+
+    def _battery_soc(self) -> float | None:
+        """The battery level the plan uses: the car's reading, or the estimate moved forward from it while charging."""
+        soc, at = self._reading()
+        if self._soc_estimate is not None and soc is not None and self._soc_base and self._soc_base["at"] == at:
+            return self._soc_estimate
+        return soc  # (a new reading always replaces the estimate, also before the next recalculation)
+
+    @property
+    def soc_estimated(self) -> bool:
+        return self._soc_estimate is not None
+
+    def _charger_energy(self) -> float | None:
+        """The charger's session energy in kWh (the sensor EV Ledger knows), None when there is none."""
+        entity_id = self.options.get(CONF_CHARGER_ENERGY_ENTITY)
+        state = self.hass.states.get(entity_id) if entity_id else None
+        if state is None or (value := finite(state.state)) is None or value < 0:
+            return None
+        unit = state.attributes.get("unit_of_measurement")
+        return value / 1000 if unit == "Wh" else value * 1000 if unit == "MWh" else value
+
+    def _update_soc_estimate(self, now: datetime) -> None:
+        """While the car charges at home and its reading is older than SOC_ESTIMATE_AFTER_SECONDS: the reading plus
+        the energy delivered since, with the (learned) charging efficiency, at most the car's charge limit and 100 %.
+        Mercedes (MercedesME 2020) and Tesla Fleet can report the level up to an hour late while charging."""
+        self._soc_estimate = None
+        soc, at = self._reading()
+        if soc is None or at is None:
+            self.soc_age = None
+            return
+        base = self._soc_base
+        if base is None or base["at"] != at:
+            base = self._soc_base = {"soc": soc, "at": at, "kwh": self._charger_energy()}
+        self.soc_age = max((now - at).total_seconds(), 0.0)
+        if (self.soc_age < SOC_ESTIMATE_AFTER_SECONDS or base["kwh"] is None or self.capacity <= 0
+                or not (self.charging_now() and self.car_present) or self.car_home() is False):
+            return
+        if (energy := self._charger_energy()) is None:
+            return
+        delivered = energy - base["kwh"]
+        if delivered < 0:
+            delivered = energy  # the session counter started again after the reading (a new session)
+        if delivered <= 0:
+            return
+        ceiling = min(self.car_limit() or 100.0, 100.0)
+        estimate = soc + delivered * self.settings["efficiency"] / self.capacity * 100
+        self._soc_estimate = round(min(estimate, max(ceiling, soc)), 1)
 
     @property
     def shared(self) -> bool:
@@ -1066,6 +1162,7 @@ class ChargePlanner:
             was_present, self.car_present = self.car_present, self._car_present()
             event = self.controller.observe(self.charger_state, now)
             self._handle_event(event, now)
+            self._update_soc_estimate(now)
             if (not self.shared and self.car_present and not was_present and self._new_plug and not self._plug_told
                     and self.charger_state in CONNECTED and self.mode != MODE_MANUAL and event is None):
                 self._queue_plug_message()  # the car reported its plug after the charger did
@@ -1085,6 +1182,11 @@ class ChargePlanner:
             else:
                 self._plugged_at = None
             unplugged = self.unplugged(now)
+            if self.manual_hold is not None:
+                if self.mode != self.manual_hold:
+                    self.manual_hold = self.hold_previous = None  # (a restore that does not match)
+                elif unplugged:
+                    self._end_hold("unplugged")
             if self.mode not in (self.default_mode, MODE_MANUAL):
                 if self.charger_state in CONNECTED:
                     self.now_seen_connected = True
@@ -1144,9 +1246,9 @@ class ChargePlanner:
             self.passed_deadline, self.passed_target = previous, previous_target
         soc = self._battery_soc()
         self.soc_assumed = False
-        if soc is not None:
-            self.last_soc = soc
-        elif self.last_soc is not None or self._inputs_waited(now):
+        if (reading := self._reading()[0]) is not None:
+            self.last_soc = reading  # the car's own reading, never the estimate
+        if soc is None and (self.last_soc is not None or self._inputs_waited(now)):
             # The car is not reporting (asleep, cloud down, not loaded yet after a restart): plan with the
             # last level it reported (kept across restarts) right away, or after a while with a low guess.
             soc = self.last_soc if self.last_soc is not None else ASSUMED_SOC
@@ -1292,9 +1394,9 @@ class ChargePlanner:
         if event == ChargerEvent.PLUGGED and self.car_present and self.mode != MODE_MANUAL:
             self._queue_plug_message()
         elif (event == ChargerEvent.MANUAL_START and self.car_present and not self.charge_desired
-              and self.mode not in (MODE_NOW, MODE_MANUAL)):
+              and self.mode not in (MODE_NOW, MODE_MANUAL) and self.manual_hold is None):
             # Started from the charger's app or the car while the plan did not want to charge:
-            # follow the user and charge now.
+            # follow the user and charge now. Not while Pause holds (the car's own charging schedule starts it too).
             self.mode_before_now, self.mode = self.mode, MODE_NOW
             self.now_seen_connected = True
             self.controller.last_desired = True
@@ -1523,7 +1625,9 @@ class ChargePlanner:
             self._now_done_since = None
             return
         self._now_done_since = self._now_done_since or now
-        if now - self._now_done_since >= timedelta(minutes=NOW_DONE_MINUTES):
+        if now - self._now_done_since >= timedelta(minutes=NOW_DONE_MINUTES) and self.manual_hold == MODE_NOW:
+            self._end_hold("charged")
+        elif now - self._now_done_since >= timedelta(minutes=NOW_DONE_MINUTES):
             _LOGGER.debug("Charge now reached the target, back to the default plan %s", self.default_mode)
             self.mode = self.default_mode
             self.now_seen_connected = False
