@@ -4,7 +4,7 @@ What changed in each version of EV Ledger. A new version in `manifest.json` on `
 with its section below as the release notes. Versions before 0.7.2: see the
 [releases](https://github.com/MRDonnii/evledger/releases).
 
-## [0.17.0] - Unreleased
+## [0.17.0] - 2026-12-04
 
 ### Added
 - **The battery level between late car readings.** While the car charges at home and its battery reading is more than
@@ -20,6 +20,23 @@ with its section below as the release notes. Versions before 0.7.2: see the
   charged the car. Any plan the user chooses, or switching the week plan on, ends it at once. Shown on
   `sensor.<car>_charge_status` (`manual_hold`, `hold_until: unplug`, `hold_return_mode`) and kept across a restart.
   (Claude AI)
+- **Solar charging** (optional step "Solceller" under smart charging): the grid's power (W or kW, the sign can be
+  turned), and optionally the panels, the home battery, a forecast (Forecast.Solar or Solcast), the price for sold
+  power, the charger's power and a number that sets the charging current. Huawei EMMA, Huawei batteries,
+  Forecast.Solar, Solcast, a Huawei SCharger's work mode and Zaptec's available current are suggested. (Claude AI)
+- **Only solar** (`solar`): charges only on the surplus (sold power + the charger's power − 200 W; a home battery
+  discharging more than 300 W is no surplus). Starts after 3 minutes over 6 A on the car's phases, stops after 5
+  minutes below; the current follows the surplus at most once a minute; on/off chargers are started and stopped.
+  (Claude AI)
+- **Sun + cheapest** (`solar_cheapest`): the forecast before the ready-by time first (priced at the price for sold
+  power or 0.30 kr/kWh, 30 % off the forecast), the rest in the cheapest slots so the car is never late, the surplus
+  between the grid's periods. Without a forecast: the cheapest plan plus the surplus. (Claude AI)
+- **The charger handles solar power itself**: for chargers with their own solar mode (Huawei SCharger
+  `green_power_priority`) EV Ledger only switches a select between two options. (Claude AI)
+- `sensor.<car>_solar_surplus`, `sensor.<car>_solar_power_to_the_car`, the charge status `waiting_sun` and the
+  attributes `solar_surplus_w`, `solar_to_car_w`, `solar_reason`, `solar_reason_text`; the sun's planned periods in
+  `blocks` with `"source": "solar"` (grid periods `"source": "grid"`). Without a grid sensor the solar plans are not
+  offered (`solar_available: false`). (Claude AI)
 
 ## [0.16.4] - 2026-12-04
 

@@ -58,7 +58,8 @@
           "notify_icon": "Ikon på beskederne",
           "car_climate_entity": "Bilens klima (forvarmning)",
           "trip_calendar": "Kalender med ture",
-          "trip_calendar_keyword": "Kodeord i kalenderen"
+          "trip_calendar_keyword": "Kodeord i kalenderen",
+          "solar_setup": "Sæt solceller op"
         },
         "data_description": {
           "enabled": "Giver ladeplaner (billigst, fast tid, lad nu, prisloft, pause), en midlertidig tur-plan og pris pr. plan.",
@@ -69,14 +70,53 @@
           "notify_icon": "Material Design-ikon, der vises ved beskederne. Tom: mdi:ev-station.",
           "car_climate_entity": "Tom: bilens klima-entity findes på samme enhed som batteri-sensoren. Kræver en bil-integration, der kan sende kommandoer til bilen (Tesla Fleet med virtuel nøgle, Teslemetry eller Tessie).",
           "trip_calendar": "Begivenheder de næste 36 timer bliver til en midlertidig plan: bilen er ladet nok til turen og kører hjemmefra i tide til begivenhedens start.",
-          "trip_calendar_keyword": "Kun begivenheder med ordet i titlen eller beskrivelsen, fx 'bil'. Tom: alle begivenheder med en adresse."
+          "trip_calendar_keyword": "Kun begivenheder med ordet i titlen eller beskrivelsen, fx 'bil'. Tom: alle begivenheder med en adresse.",
+          "solar_setup": "Viser et trin til at lade på solen (solceller, husbatteri, prognose)."
+        }
+      },
+      "solar": {
+        "title": "Solceller",
+        "description": "Lad bilen på den strøm, solcellerne ellers ville sende ud på nettet. Kun nettets effekt skal vælges, resten kan springes over.",
+        "data": {
+          "solar_grid_entity": "Nettets effekt",
+          "solar_grid_invert": "Vend fortegnet på nettets effekt",
+          "solar_pv_entity": "Solcellernes effekt",
+          "solar_battery_soc_entity": "Husbatteriets niveau",
+          "solar_battery_power_entity": "Husbatteriets effekt",
+          "solar_battery_invert": "Vend fortegnet på husbatteriets effekt",
+          "solar_forecast_entities": "Solprognose",
+          "solar_export_price": "Pris du får for solgt strøm",
+          "solar_charger_power_entity": "Laderens effekt",
+          "solar_current_entity": "Indstilling af ladestrøm",
+          "solar_phases": "Faser bilen lader på",
+          "solar_max_current": "Højeste ladestrøm",
+          "solar_green_mode": "Laderen styrer selv solstrøm",
+          "solar_green_select": "Laderens tilstand",
+          "solar_green_option": "Tilstand til solstrøm",
+          "solar_normal_option": "Tilstand til almindelig ladning"
+        },
+        "data_description": {
+          "solar_grid_entity": "Watt eller kilowatt. Plus når du køber strøm, minus når du sælger. Fx Huawei EMMA's aktive effekt.",
+          "solar_grid_invert": "Slå til, hvis sensoren viser plus, når du sælger strøm.",
+          "solar_pv_entity": "Vises kun på kortet.",
+          "solar_battery_power_entity": "Plus når batteriet lader op, minus når det aflader. Bilen tømmer aldrig husbatteriet.",
+          "solar_forecast_entities": "Forecast.Solar (energy production today remaining / tomorrow) eller Solcast. Bruges af \"Sol + billigst\" til at vente på solen, når den kan nå det i tide.",
+          "solar_export_price": "Hvad en kWh fra solen er værd i planen. Tom: 0,30.",
+          "solar_charger_power_entity": "Tom: regnskabets Zaptec-effekt. Uden den regnes der med den højeste ladestrøm, mens bilen lader.",
+          "solar_current_entity": "Et tal, der sætter laderens strøm i ampere (fx Zaptecs tilgængelige strøm). Tom: laderen bliver kun startet og stoppet.",
+          "solar_green_mode": "Til ladere med egen solfunktion (fx Huawei SCharger). EV Ledger skifter så kun tilstanden herunder og regulerer ikke selv.",
+          "solar_green_option": "Fx green_power_priority.",
+          "solar_normal_option": "Fx fast_charging."
         }
       }
     },
     "error": {
       "no_prices": "Ingen af sensorerne har en prisliste i attributterne.",
       "required_for_zaptec": "Vælg Zaptec-laderens tilstandssensor.",
-      "required_for_switch": "Vælg ladekontakten."
+      "required_for_switch": "Vælg ladekontakten.",
+      "required_for_solar": "Vælg sensoren med nettets effekt.",
+      "required_for_green": "Vælg laderens tilstand og begge dens valg.",
+      "option_not_found": "Laderens tilstand har ikke dette valg."
     },
     "abort": {
       "already_configured": "Denne bil er allerede sat op."
@@ -132,7 +172,8 @@
           "notify_icon": "Ikon på beskederne",
           "car_climate_entity": "Bilens klima (forvarmning)",
           "trip_calendar": "Kalender med ture",
-          "trip_calendar_keyword": "Kodeord i kalenderen"
+          "trip_calendar_keyword": "Kodeord i kalenderen",
+          "solar_setup": "Sæt solceller op"
         },
         "data_description": {
           "enabled": "Giver ladeplaner (billigst, fast tid, lad nu, prisloft, pause), en midlertidig tur-plan og pris pr. plan.",
@@ -143,14 +184,53 @@
           "notify_icon": "Material Design-ikon, der vises ved beskederne. Tom: mdi:ev-station.",
           "car_climate_entity": "Tom: bilens klima-entity findes på samme enhed som batteri-sensoren. Kræver en bil-integration, der kan sende kommandoer til bilen (Tesla Fleet med virtuel nøgle, Teslemetry eller Tessie).",
           "trip_calendar": "Begivenheder de næste 36 timer bliver til en midlertidig plan: bilen er ladet nok til turen og kører hjemmefra i tide til begivenhedens start.",
-          "trip_calendar_keyword": "Kun begivenheder med ordet i titlen eller beskrivelsen, fx 'bil'. Tom: alle begivenheder med en adresse."
+          "trip_calendar_keyword": "Kun begivenheder med ordet i titlen eller beskrivelsen, fx 'bil'. Tom: alle begivenheder med en adresse.",
+          "solar_setup": "Viser et trin til at lade på solen (solceller, husbatteri, prognose)."
+        }
+      },
+      "solar": {
+        "title": "Solceller",
+        "description": "Lad bilen på den strøm, solcellerne ellers ville sende ud på nettet. Kun nettets effekt skal vælges, resten kan springes over.",
+        "data": {
+          "solar_grid_entity": "Nettets effekt",
+          "solar_grid_invert": "Vend fortegnet på nettets effekt",
+          "solar_pv_entity": "Solcellernes effekt",
+          "solar_battery_soc_entity": "Husbatteriets niveau",
+          "solar_battery_power_entity": "Husbatteriets effekt",
+          "solar_battery_invert": "Vend fortegnet på husbatteriets effekt",
+          "solar_forecast_entities": "Solprognose",
+          "solar_export_price": "Pris du får for solgt strøm",
+          "solar_charger_power_entity": "Laderens effekt",
+          "solar_current_entity": "Indstilling af ladestrøm",
+          "solar_phases": "Faser bilen lader på",
+          "solar_max_current": "Højeste ladestrøm",
+          "solar_green_mode": "Laderen styrer selv solstrøm",
+          "solar_green_select": "Laderens tilstand",
+          "solar_green_option": "Tilstand til solstrøm",
+          "solar_normal_option": "Tilstand til almindelig ladning"
+        },
+        "data_description": {
+          "solar_grid_entity": "Watt eller kilowatt. Plus når du køber strøm, minus når du sælger. Fx Huawei EMMA's aktive effekt.",
+          "solar_grid_invert": "Slå til, hvis sensoren viser plus, når du sælger strøm.",
+          "solar_pv_entity": "Vises kun på kortet.",
+          "solar_battery_power_entity": "Plus når batteriet lader op, minus når det aflader. Bilen tømmer aldrig husbatteriet.",
+          "solar_forecast_entities": "Forecast.Solar (energy production today remaining / tomorrow) eller Solcast. Bruges af \"Sol + billigst\" til at vente på solen, når den kan nå det i tide.",
+          "solar_export_price": "Hvad en kWh fra solen er værd i planen. Tom: 0,30.",
+          "solar_charger_power_entity": "Tom: regnskabets Zaptec-effekt. Uden den regnes der med den højeste ladestrøm, mens bilen lader.",
+          "solar_current_entity": "Et tal, der sætter laderens strøm i ampere (fx Zaptecs tilgængelige strøm). Tom: laderen bliver kun startet og stoppet.",
+          "solar_green_mode": "Til ladere med egen solfunktion (fx Huawei SCharger). EV Ledger skifter så kun tilstanden herunder og regulerer ikke selv.",
+          "solar_green_option": "Fx green_power_priority.",
+          "solar_normal_option": "Fx fast_charging."
         }
       }
     },
     "error": {
       "no_prices": "Ingen af sensorerne har en prisliste i attributterne.",
       "required_for_zaptec": "Vælg Zaptec-laderens tilstandssensor.",
-      "required_for_switch": "Vælg ladekontakten."
+      "required_for_switch": "Vælg ladekontakten.",
+      "required_for_solar": "Vælg sensoren med nettets effekt.",
+      "required_for_green": "Vælg laderens tilstand og begge dens valg.",
+      "option_not_found": "Laderens tilstand har ikke dette valg."
     }
   },
   "entity": {
@@ -235,7 +315,8 @@
           "starting": "Starter",
           "done": "Mål nået",
           "waiting": "Venter på billig strøm",
-          "awaiting_confirmation": "Venter på bekræftelse"
+          "awaiting_confirmation": "Venter på bekræftelse",
+          "waiting_sun": "Venter på sol"
         }
       },
       "home_cost_today": {
@@ -261,6 +342,12 @@
       },
       "tyres": {
         "name": "Hjul"
+      },
+      "solar_surplus": {
+        "name": "Soloverskud"
+      },
+      "solar_to_car": {
+        "name": "Solstrøm til bilen"
       }
     },
     "number": {
@@ -366,7 +453,9 @@
           "now": "Lad nu",
           "price_cap": "Prisloft",
           "off": "Pause",
-          "manual": "Manuel (styres ikke)"
+          "manual": "Manuel (styres ikke)",
+          "solar": "Kun sol",
+          "solar_cheapest": "Sol + billigst"
         }
       },
       "default_charge_mode": {
@@ -376,7 +465,9 @@
           "fixed": "Fast tidspunkt",
           "price_cap": "Prisloft",
           "now": "Lad nu",
-          "manual": "Manuel (styres ikke)"
+          "manual": "Manuel (styres ikke)",
+          "solar": "Kun sol",
+          "solar_cheapest": "Sol + billigst"
         }
       },
       "price_resolution": {
@@ -515,6 +606,12 @@
         "none": "Ingen (kun plan)",
         "zaptec": "Zaptec",
         "switch": "Kontakt (OCPP, Monta, ...)"
+      }
+    },
+    "solar_phases": {
+      "options": {
+        "1": "1 fase",
+        "3": "3 faser"
       }
     }
   },

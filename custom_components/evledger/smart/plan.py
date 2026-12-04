@@ -193,9 +193,14 @@ MODE_NOW = "now"
 MODE_PRICE_CAP = "price_cap"
 MODE_OFF = "off"
 MODE_MANUAL = "manual"
-MODES = (MODE_SMART, MODE_FIXED, MODE_NOW, MODE_PRICE_CAP, MODE_OFF, MODE_MANUAL)
+# Solar charging (only offered with a grid power sensor): only on the surplus, or the sun first and the rest in the
+# cheapest slots before the ready-by time.
+MODE_SOLAR = "solar"
+MODE_SOLAR_CHEAPEST = "solar_cheapest"
+SOLAR_MODES = (MODE_SOLAR, MODE_SOLAR_CHEAPEST)
+MODES = (MODE_SMART, MODE_FIXED, MODE_NOW, MODE_PRICE_CAP, MODE_OFF, MODE_MANUAL, MODE_SOLAR, MODE_SOLAR_CHEAPEST)
 # Plans that can be the default: used when a car is plugged in and returned to after another plan has run.
-DEFAULT_MODES = (MODE_SMART, MODE_FIXED, MODE_PRICE_CAP, MODE_NOW, MODE_MANUAL)
+DEFAULT_MODES = (MODE_SMART, MODE_FIXED, MODE_PRICE_CAP, MODE_NOW, MODE_MANUAL, MODE_SOLAR, MODE_SOLAR_CHEAPEST)
 # The price slots the plans are made of: quarters, or whole hours with the mean price of their quarters.
 RESOLUTION_QUARTER = "quarter"
 RESOLUTION_HOUR = "hour"

@@ -458,7 +458,7 @@ New entities on the car's device:
 
 | Entity | What it does |
 |---|---|
-| `select.<car>_charge_mode` | Cheapest before departure, Fixed time, Charge now, Price cap, Pause, Manual. A plugged-in car runs the default plan; any other plan returns to it when the car is unplugged. **Charge now** returns to it as soon as it has charged the car to the target (two minutes after), so a small drop of the battery afterwards is topped up by the default plan and not right away at any price (unless Charge now is the default plan). |
+| `select.<car>_charge_mode` | Cheapest before departure, Fixed time, Charge now, Price cap, Pause, Manual, and with solar panels set up Only solar and Sun + cheapest (see [Solar charging](#solar-charging)). A plugged-in car runs the default plan; any other plan returns to it when the car is unplugged. **Charge now** returns to it as soon as it has charged the car to the target (two minutes after), so a small drop of the battery afterwards is topped up by the default plan and not right away at any price (unless Charge now is the default plan). |
 | `switch.<car>_charge_now_stop_holds_until_the_car_is_unplugged` | **Charge now** or **Pause** chosen while the car is plugged in holds until the car is unplugged (on by default): no automatic change (a start from the car's own charging schedule, the default plan following) moves it meanwhile. Unplugged, the plan chosen before comes back (normally the cheapest); Charge now also ends when it has charged the car. Any plan chosen by the user, or switching the week plan on, ends the hold at once. `sensor.<car>_charge_status` shows it: `manual_hold` (`now`/`off`), `hold_until` (`unplug`) and `hold_return_mode`. Kept across a restart. (Claude AI, 2026-12-04) |
 | `select.<car>_default_plan` | The default plan: Cheapest before departure (out of the box), Fixed time, Price cap, Charge now or Manual. When it changes, a plan that was running as the old default follows; a temporary plan is kept until it has run. |
 | `number.<car>_target_soc`, `time.<car>_ready_by` | Target and ready-by time for the cheapest plan and the price cap. The target is never higher than the charge limit set in the car (Tesla Custom, Tesla Fleet, Teslemetry, Tessie). Changing the target also sets the car's own charge limit (Tesla: 50–100 %), through Tesla Fleet, Teslemetry or Tessie when the car is also there. |
@@ -535,6 +535,38 @@ cross midnight). iOS gets the "passive" interruption level (into the notificatio
 the screen), Android the low-importance channel "EV Ledger lydløs". Questions and warnings keep their sound. The
 [`th-tesla-dashboard-card`](https://github.com/MRDonnii/ha-smart-home-cards/tree/main/src/cards/th-tesla-dashboard-card)
 shows and controls all of it with `smart_charge: select.<car>_charge_mode`.
+
+### Solar charging
+
+Optional, under **Configure → Smart charging → Set up solar panels** (a step of its own). Only the grid's power is
+needed (W or kW, plus when buying and minus when selling, or turned with **Turn the sign**); the panels' power, the
+home battery (level and power, plus when charging), a forecast (Forecast.Solar's "energy production today remaining"
+/ "tomorrow", or Solcast with `detailedForecast`), the price you get for sold power, the charger's power and a number
+that sets the charging current are optional. A Huawei EMMA, Huawei batteries, Forecast.Solar, Solcast, a Huawei
+SCharger's work mode and Zaptec's available current are suggested when they exist. Without a grid sensor the two solar
+plans are not offered.
+
+- **Only solar** (`solar`): charges only on the surplus = what is sold + what the charger draws − 200 W. A charging
+  home battery counts as surplus; a home battery that discharges more than 300 W means no surplus (it is never emptied
+  into the car). Charging starts once the surplus has held 6 A on the car's phases (1.4 kW on one, 4.1 kW on three)
+  for 3 minutes and stops after 5 minutes below. With a current setting the current follows the surplus
+  (surplus / (230 V × phases), 6 A up to the highest current), at most one change a minute, and is set back to the
+  highest current after the sun. A charger that can only start and stop (switch) is started and stopped the same way.
+  It stops at the target.
+- **Sun + cheapest** (`solar_cheapest`): the forecast's hours before the ready-by time count as almost free power (the
+  price you get for sold power, or 0.30 kr/kWh), with 30 % taken off the forecast, the house's own use (0.3 kW) and
+  hours too weak for the charger's minimum left out. The rest is bought in the cheapest slots as with the cheapest
+  plan, so the car is ready in time; between the grid's periods it charges on the surplus as Only solar. Without a
+  forecast it is the cheapest plan with the surplus on top. Every recalculation counts what the sun has actually
+  given, so a cloudy day moves more to the grid.
+- **The charger handles solar power itself** (e.g. Huawei SCharger `select.*_work_mode`): EV Ledger only switches
+  the select between the two options you give (e.g. `green_power_priority` / `fast_charging`) and does not regulate.
+
+`sensor.<car>_solar_surplus` and `sensor.<car>_solar_power_to_the_car` (W) show the surplus and what the car gets
+from the sun; the charge status has `solar_surplus_w`, `solar_to_car_w`, `solar_reason` and `solar_reason_text`
+(e.g. "Venter på sol – 0,8 kW overskud, skal bruge 1,4 kW") and the status `waiting_sun`. The `blocks` of
+`sensor.<car>_next_charge_start` include the sun's planned periods with `"source": "solar"` (the grid's have
+`"source": "grid"`). (Claude AI, 2026-12-04)
 
 ### Reliability: when the charger, the car or Home Assistant does not do what it should
 

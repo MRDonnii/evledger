@@ -12,7 +12,12 @@ from homeassistant.util import dt as dt_util
 from .const import DEFAULT_WAKE_MINUTES
 from .control import Action
 from .entity import EvSmartChargeListenerEntity
-from .plan import DEFAULT_MODES, MODES, RESOLUTIONS, finite
+from .plan import DEFAULT_MODES, MODES, RESOLUTIONS, SOLAR_MODES, finite
+
+
+def _offered(planner, modes) -> list[str]:
+    """The solar plans are only offered with a grid power sensor (Solceller in the setup)."""
+    return [mode for mode in modes if mode not in SOLAR_MODES or planner.solar.configured]
 
 
 def build(planner) -> list:
@@ -71,6 +76,10 @@ class ChargeModeSelect(EvSmartChargeListenerEntity, SelectEntity, RestoreEntity)
             self.planner.async_set_mode(last.state, restore=True)
 
     @property
+    def options(self) -> list[str]:
+        return _offered(self.planner, MODES)
+
+    @property
     def current_option(self) -> str:
         return self.planner.mode
 
@@ -124,6 +133,10 @@ class DefaultModeSelect(EvSmartChargeListenerEntity, SelectEntity, RestoreEntity
         last = await self.async_get_last_state()
         if last and last.state in DEFAULT_MODES:
             self.planner.async_set_default_mode(last.state, restore=True)
+
+    @property
+    def options(self) -> list[str]:
+        return _offered(self.planner, DEFAULT_MODES)
 
     @property
     def current_option(self) -> str:

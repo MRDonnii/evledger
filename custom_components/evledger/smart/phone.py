@@ -22,7 +22,17 @@ from .const import (
     DEFAULT_NOTIFY_ICON,
     NOTIFY_COLOR,
 )
-from .plan import MODE_FIXED, MODE_MANUAL, MODE_NOW, MODE_OFF, MODE_PRICE_CAP, MODE_SMART, fixed_window
+from .plan import (
+    MODE_FIXED,
+    MODE_MANUAL,
+    MODE_NOW,
+    MODE_OFF,
+    MODE_PRICE_CAP,
+    MODE_SMART,
+    MODE_SOLAR,
+    MODE_SOLAR_CHEAPEST,
+    fixed_window,
+)
 
 # A message about charging away goes to the phones this close to the car
 NEAR_CAR_M = 2000
@@ -42,7 +52,7 @@ QUIET_KINDS = ("start", "done", "plug_soon", "outage")
 QUIET_CHANNEL = "EV Ledger lydløs"
 ANSWERS = {"NOW": MODE_NOW, "OFF": MODE_OFF}
 NAMES = {MODE_SMART: "Billigst", MODE_FIXED: "Fast tid", MODE_NOW: "Lad nu", MODE_PRICE_CAP: "Prisloft",
-         MODE_MANUAL: "Manuel"}
+         MODE_MANUAL: "Manuel", MODE_SOLAR: "Kun sol", MODE_SOLAR_CHEAPEST: "Sol + billigst"}
 
 
 DAYS = ("man.", "tir.", "ons.", "tor.", "fre.", "lør.", "søn.")
