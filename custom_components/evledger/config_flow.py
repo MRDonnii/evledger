@@ -65,12 +65,16 @@ from .smart.const import (
     CONF_PRICE_ENTITIES as SC_PRICE_ENTITIES,
     CONF_SMART_CHARGE,
     CONF_SMART_ENABLED,
+    CONF_SOLAR_GRID as SC_SOLAR_GRID,
+    SOLAR_KEYS as SC_SOLAR_KEYS,
+    CONF_SOLAR_SETUP as SC_SOLAR_SETUP,
     CONF_TRIP_CALENDAR as SC_TRIP_CALENDAR,
     CONF_TRIP_KEYWORD as SC_TRIP_KEYWORD,
     CONF_ZAPTEC_MODE_ENTITY as SC_ZAPTEC_MODE_ENTITY,
 )
 from .smart.plan import parse_price_attributes
 from .smart.setup import planner_options_from
+from .smart.solar_setup import solar_schema, solar_settings, validate_solar, without_solar
 from .tesla_models import CUSTOM_MODEL_KEY, TESLA_MODEL_SPECS
 
 SKIP_MODEL_KEY = "skip"
@@ -491,14 +495,30 @@ class EvLedgerConfigFlow(ConfigFlow, domain=DOMAIN):
             if settings.get(CONF_SMART_ENABLED):
                 errors = _validate_smart(self.hass, self._data, settings)
             if not errors:
+                solar = settings.pop(SC_SOLAR_SETUP, False) and settings.get(CONF_SMART_ENABLED)
                 self._data[CONF_SMART_CHARGE] = settings
                 enable_default_disabled(self.hass, [self._data.get(key) for key in REQUIRED_VEHICLE_FIELDS])
+                if solar:
+                    return await self.async_step_solar()
                 return self.async_create_entry(title=self._data[CONF_VEHICLE_NAME], data=self._data)
             current = settings
         else:
             current = {CONF_SMART_ENABLED: bool(self._data.get(CONF_SPOT_PRICE_ENTITY))}
         return self.async_show_form(step_id="smart_charge", data_schema=_smart_schema(self.hass, current),
                                     errors=errors)
+
+    async def async_step_solar(self, user_input: dict[str, Any] | None = None):
+        """Optional: solar panels, the grid's power, a home battery and a forecast for charging on the sun."""
+        settings = self._data[CONF_SMART_CHARGE]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            solar = solar_settings(user_input)
+            errors = validate_solar(self.hass, solar)
+            if not errors:
+                self._data[CONF_SMART_CHARGE] = {**without_solar(settings), **solar}
+                return self.async_create_entry(title=self._data[CONF_VEHICLE_NAME], data=self._data)
+            settings = {**settings, **solar}
+        return self.async_show_form(step_id="solar", data_schema=solar_schema(self.hass, settings), errors=errors)
 
     @staticmethod
     @callback
@@ -562,12 +582,32 @@ class EvLedgerOptionsFlow(OptionsFlow):
             if settings.get(CONF_SMART_ENABLED):
                 errors = _validate_smart(self.hass, self._data, settings)
             if not errors:
+                solar = settings.pop(SC_SOLAR_SETUP, False) and settings.get(CONF_SMART_ENABLED)
+                # The solar settings are on their own step: kept while it is on, removed when it is switched off.
+                if solar:
+                    settings = {**{key: value for key, value in current.items() if key in SC_SOLAR_KEYS}, **settings}
                 self._data[CONF_SMART_CHARGE] = settings
+                if solar:
+                    return await self.async_step_solar()
                 self.hass.config_entries.async_update_entry(self._entry, data=self._data)
                 return self.async_create_entry(title="", data={})
             current = settings
         return self.async_show_form(step_id="smart_charge", data_schema=_smart_schema(self.hass, current),
                                     errors=errors)
+
+    async def async_step_solar(self, user_input: dict[str, Any] | None = None):
+        """Optional: solar panels, the grid's power, a home battery and a forecast for charging on the sun."""
+        settings = dict(self._data.get(CONF_SMART_CHARGE) or {})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            solar = solar_settings(user_input)
+            errors = validate_solar(self.hass, solar)
+            if not errors:
+                self._data[CONF_SMART_CHARGE] = {**without_solar(settings), **solar}
+                self.hass.config_entries.async_update_entry(self._entry, data=self._data)
+                return self.async_create_entry(title="", data={})
+            settings = {**settings, **solar}
+        return self.async_show_form(step_id="solar", data_schema=solar_schema(self.hass, settings), errors=errors)
 
 
 def _smart_schema(hass, defaults: dict[str, Any]) -> vol.Schema:
@@ -601,6 +641,9 @@ def _smart_schema(hass, defaults: dict[str, Any]) -> vol.Schema:
         vol.Optional(SC_TRIP_CALENDAR, description=suggested(SC_TRIP_CALENDAR)): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="calendar")),
         vol.Optional(SC_TRIP_KEYWORD, description=suggested(SC_TRIP_KEYWORD)): selector.TextSelector(),
+        # Solar panels: the next step (charging on the sun) when on.
+        vol.Optional(SC_SOLAR_SETUP, default=bool(defaults.get(SC_SOLAR_SETUP, defaults.get(SC_SOLAR_GRID)))):
+            selector.BooleanSelector(),
     })
 
 

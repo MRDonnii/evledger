@@ -58,7 +58,8 @@
           "notify_icon": "Icon on the messages",
           "car_climate_entity": "Car climate (preconditioning)",
           "trip_calendar": "Trip calendar",
-          "trip_calendar_keyword": "Calendar keyword"
+          "trip_calendar_keyword": "Calendar keyword",
+          "solar_setup": "Set up solar panels"
         },
         "data_description": {
           "enabled": "Adds charge plans (cheapest, fixed time, charge now, price cap, pause), a temporary trip plan and price per plan.",
@@ -69,14 +70,53 @@
           "notify_icon": "Material Design Icon shown with the messages. Empty: mdi:ev-station.",
           "car_climate_entity": "Empty: the car's climate entity on the battery sensor's device. Needs a car integration that can send commands to the car (Tesla Fleet with the virtual key, Teslemetry or Tessie).",
           "trip_calendar": "Events in the next 36 hours become a temporary plan: the car has enough charge for the trip and leaves home in time for the event's start.",
-          "trip_calendar_keyword": "Only events with this word in the title or description, e.g. 'car'. Empty: every event with an address."
+          "trip_calendar_keyword": "Only events with this word in the title or description, e.g. 'car'. Empty: every event with an address.",
+          "solar_setup": "Shows a step for charging on the sun (solar panels, home battery, forecast)."
+        }
+      },
+      "solar": {
+        "title": "Solar panels",
+        "description": "Charge the car on the power your panels would otherwise send to the grid. Only the grid's power is needed; the rest is optional.",
+        "data": {
+          "solar_grid_entity": "Grid power",
+          "solar_grid_invert": "Turn the sign of the grid power",
+          "solar_pv_entity": "Solar panel power",
+          "solar_battery_soc_entity": "Home battery level",
+          "solar_battery_power_entity": "Home battery power",
+          "solar_battery_invert": "Turn the sign of the battery power",
+          "solar_forecast_entities": "Solar forecast",
+          "solar_export_price": "Price you get for power sold",
+          "solar_charger_power_entity": "Charger power",
+          "solar_current_entity": "Charging current setting",
+          "solar_phases": "Phases the car charges on",
+          "solar_max_current": "Highest charging current",
+          "solar_green_mode": "The charger handles solar power itself",
+          "solar_green_select": "The charger's mode",
+          "solar_green_option": "Mode for solar power",
+          "solar_normal_option": "Mode for normal charging"
+        },
+        "data_description": {
+          "solar_grid_entity": "Watts or kilowatts. Plus when you buy power, minus when you sell. E.g. the Huawei EMMA's active power.",
+          "solar_grid_invert": "Turn on if the sensor shows plus when you sell power.",
+          "solar_pv_entity": "Only shown on the card.",
+          "solar_battery_power_entity": "Plus when the battery charges, minus when it discharges. The car never empties the home battery.",
+          "solar_forecast_entities": "Forecast.Solar (energy production today remaining / tomorrow) or Solcast. Used by \"Sun + cheapest\" to wait for the sun when it can make it in time.",
+          "solar_export_price": "What a solar kWh is worth in the plan. Empty: 0.30.",
+          "solar_charger_power_entity": "Empty: the ledger's Zaptec power sensor; without one the highest current is assumed while charging.",
+          "solar_current_entity": "A number that sets the charger's current in amps (e.g. Zaptec's available current). Empty: the charger is only started and stopped.",
+          "solar_green_mode": "For chargers with their own solar mode (e.g. Huawei SCharger). EV Ledger then only switches the mode below and does not regulate.",
+          "solar_green_option": "E.g. green_power_priority.",
+          "solar_normal_option": "E.g. fast_charging."
         }
       }
     },
     "error": {
       "no_prices": "None of the sensors has a price list in its attributes.",
       "required_for_zaptec": "Pick the Zaptec charger mode sensor.",
-      "required_for_switch": "Pick the charging switch."
+      "required_for_switch": "Pick the charging switch.",
+      "required_for_solar": "Pick the sensor with the grid's power.",
+      "required_for_green": "Pick the charger's mode and both of its options.",
+      "option_not_found": "The charger's mode does not have this option."
     },
     "abort": {
       "already_configured": "This car is already set up."
@@ -132,7 +172,8 @@
           "notify_icon": "Icon on the messages",
           "car_climate_entity": "Car climate (preconditioning)",
           "trip_calendar": "Trip calendar",
-          "trip_calendar_keyword": "Calendar keyword"
+          "trip_calendar_keyword": "Calendar keyword",
+          "solar_setup": "Set up solar panels"
         },
         "data_description": {
           "enabled": "Adds charge plans (cheapest, fixed time, charge now, price cap, pause), a temporary trip plan and price per plan.",
@@ -143,14 +184,53 @@
           "notify_icon": "Material Design Icon shown with the messages. Empty: mdi:ev-station.",
           "car_climate_entity": "Empty: the car's climate entity on the battery sensor's device. Needs a car integration that can send commands to the car (Tesla Fleet with the virtual key, Teslemetry or Tessie).",
           "trip_calendar": "Events in the next 36 hours become a temporary plan: the car has enough charge for the trip and leaves home in time for the event's start.",
-          "trip_calendar_keyword": "Only events with this word in the title or description, e.g. 'car'. Empty: every event with an address."
+          "trip_calendar_keyword": "Only events with this word in the title or description, e.g. 'car'. Empty: every event with an address.",
+          "solar_setup": "Shows a step for charging on the sun (solar panels, home battery, forecast)."
+        }
+      },
+      "solar": {
+        "title": "Solar panels",
+        "description": "Charge the car on the power your panels would otherwise send to the grid. Only the grid's power is needed; the rest is optional.",
+        "data": {
+          "solar_grid_entity": "Grid power",
+          "solar_grid_invert": "Turn the sign of the grid power",
+          "solar_pv_entity": "Solar panel power",
+          "solar_battery_soc_entity": "Home battery level",
+          "solar_battery_power_entity": "Home battery power",
+          "solar_battery_invert": "Turn the sign of the battery power",
+          "solar_forecast_entities": "Solar forecast",
+          "solar_export_price": "Price you get for power sold",
+          "solar_charger_power_entity": "Charger power",
+          "solar_current_entity": "Charging current setting",
+          "solar_phases": "Phases the car charges on",
+          "solar_max_current": "Highest charging current",
+          "solar_green_mode": "The charger handles solar power itself",
+          "solar_green_select": "The charger's mode",
+          "solar_green_option": "Mode for solar power",
+          "solar_normal_option": "Mode for normal charging"
+        },
+        "data_description": {
+          "solar_grid_entity": "Watts or kilowatts. Plus when you buy power, minus when you sell. E.g. the Huawei EMMA's active power.",
+          "solar_grid_invert": "Turn on if the sensor shows plus when you sell power.",
+          "solar_pv_entity": "Only shown on the card.",
+          "solar_battery_power_entity": "Plus when the battery charges, minus when it discharges. The car never empties the home battery.",
+          "solar_forecast_entities": "Forecast.Solar (energy production today remaining / tomorrow) or Solcast. Used by \"Sun + cheapest\" to wait for the sun when it can make it in time.",
+          "solar_export_price": "What a solar kWh is worth in the plan. Empty: 0.30.",
+          "solar_charger_power_entity": "Empty: the ledger's Zaptec power sensor; without one the highest current is assumed while charging.",
+          "solar_current_entity": "A number that sets the charger's current in amps (e.g. Zaptec's available current). Empty: the charger is only started and stopped.",
+          "solar_green_mode": "For chargers with their own solar mode (e.g. Huawei SCharger). EV Ledger then only switches the mode below and does not regulate.",
+          "solar_green_option": "E.g. green_power_priority.",
+          "solar_normal_option": "E.g. fast_charging."
         }
       }
     },
     "error": {
       "no_prices": "None of the sensors has a price list in its attributes.",
       "required_for_zaptec": "Pick the Zaptec charger mode sensor.",
-      "required_for_switch": "Pick the charging switch."
+      "required_for_switch": "Pick the charging switch.",
+      "required_for_solar": "Pick the sensor with the grid's power.",
+      "required_for_green": "Pick the charger's mode and both of its options.",
+      "option_not_found": "The charger's mode does not have this option."
     }
   },
   "entity": {
@@ -235,7 +315,8 @@
           "starting": "Starting",
           "done": "Target reached",
           "waiting": "Waiting for cheap power",
-          "awaiting_confirmation": "Waiting for confirmation"
+          "awaiting_confirmation": "Waiting for confirmation",
+          "waiting_sun": "Waiting for sun"
         }
       },
       "home_cost_today": {
@@ -261,6 +342,12 @@
       },
       "tyres": {
         "name": "Tyres"
+      },
+      "solar_surplus": {
+        "name": "Solar surplus"
+      },
+      "solar_to_car": {
+        "name": "Solar power to the car"
       }
     },
     "number": {
@@ -366,7 +453,9 @@
           "now": "Charge now",
           "price_cap": "Price cap",
           "off": "Pause",
-          "manual": "Manual (not controlled)"
+          "manual": "Manual (not controlled)",
+          "solar": "Only solar",
+          "solar_cheapest": "Sun + cheapest"
         }
       },
       "default_charge_mode": {
@@ -376,7 +465,9 @@
           "fixed": "Fixed time",
           "price_cap": "Price cap",
           "now": "Charge now",
-          "manual": "Manual (not controlled)"
+          "manual": "Manual (not controlled)",
+          "solar": "Only solar",
+          "solar_cheapest": "Sun + cheapest"
         }
       },
       "price_resolution": {
@@ -512,6 +603,12 @@
         "none": "None (plan only)",
         "zaptec": "Zaptec",
         "switch": "Switch (OCPP, Monta, ...)"
+      }
+    },
+    "solar_phases": {
+      "options": {
+        "1": "1 phase",
+        "3": "3 phases"
       }
     }
   },

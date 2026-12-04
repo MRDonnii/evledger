@@ -27,6 +27,8 @@ from .const import (
     CONF_PRICE_ENTITIES,
     CONF_SMART_CHARGE,
     CONF_SMART_ENABLED,
+    CONF_SOLAR_CHARGER_POWER,
+    CONF_SOLAR_GRID,
     CONF_ZAPTEC_MODE_ENTITY,
 )
 
@@ -97,6 +99,10 @@ def planner_options_from(hass: HomeAssistant, data, smart: dict) -> dict:
         options[CONF_CHARGER_TYPE] = CHARGER_ZAPTEC if zaptec_mode else CHARGER_NONE
     if options[CONF_CHARGER_TYPE] == CHARGER_ZAPTEC and not options.get(CONF_ZAPTEC_MODE_ENTITY) and zaptec_mode:
         options[CONF_ZAPTEC_MODE_ENTITY] = zaptec_mode
+    if (options.get(CONF_SOLAR_GRID) and not options.get(CONF_SOLAR_CHARGER_POWER)
+            and data.get(CONF_ZAPTEC_POWER_ENTITY)):
+        # Solar charging: the charger's power is part of the surplus (the ledger's Zaptec power sensor).
+        options[CONF_SOLAR_CHARGER_POWER] = data[CONF_ZAPTEC_POWER_ENTITY]
     if not options.get(CONF_CAR_PLUGGED_ENTITY):
         plug = (sibling(hass, data[CONF_BATTERY_ENTITY], "binary_sensor", device_class="plug")
                 # MercedesME 2020: the charge coupler status is a sensor with a number (0/1 = plugged in)

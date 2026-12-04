@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
-from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfLength
+from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfLength, UnitOfPower
 from homeassistant.util import dt as dt_util
 
 from .const import STATUSES
@@ -93,8 +93,20 @@ SENSORS: tuple[PlanSensorDescription, ...] = (
 )
 
 
+# Solar charging: the surplus the car may use and what it gets from the sun now (only with a grid power sensor).
+SOLAR_SENSORS: tuple[PlanSensorDescription, ...] = (
+    PlanSensorDescription(key="solar_surplus", device_class=SensorDeviceClass.POWER,
+                          native_unit_of_measurement=UnitOfPower.WATT, suggested_display_precision=0,
+                          icon="mdi:solar-power-variant", value=lambda p: p.solar.surplus_w),
+    PlanSensorDescription(key="solar_to_car", device_class=SensorDeviceClass.POWER,
+                          native_unit_of_measurement=UnitOfPower.WATT, suggested_display_precision=0,
+                          icon="mdi:solar-power", value=lambda p: p.solar.to_car_w),
+)
+
+
 def build(planner) -> list:
-    return list(PlanSensor(planner, description) for description in SENSORS)
+    descriptions = SENSORS + (SOLAR_SENSORS if planner.solar.configured else ())
+    return list(PlanSensor(planner, description) for description in descriptions)
 
 
 class PlanSensor(EvSmartChargeListenerEntity, SensorEntity):
@@ -139,6 +151,8 @@ class PlanSensor(EvSmartChargeListenerEntity, SensorEntity):
                 "car_climate_entity": planner.routines.climate_entity(),
                 "car_charge_limit_entity": planner._limit_entity(),
                 "car_at_home": planner.car_home(),
+                # Solar charging: surplus, what the car gets from the sun, and why it charges or waits.
+                **planner.solar.attributes(),
             }
         if key == "next_charge_start":
             schedule = planner.schedule
@@ -147,11 +161,15 @@ class PlanSensor(EvSmartChargeListenerEntity, SensorEntity):
             return {
                 "mode": planner.mode,
                 "charge_now": schedule.charge_now,
-                "blocks": [
-                    {"start": block.start.isoformat(), "end": block.end.isoformat(),
-                     "kwh": round(block.kwh, 2), "cost": round(block.cost, 2), "estimated": block.estimated}
-                    for block in schedule.blocks
-                ],
+                # The grid's periods, and with a solar plan the sun's ("source": "solar", from the forecast).
+                "blocks": sorted([
+                    *({"start": block.start.isoformat(), "end": block.end.isoformat(),
+                       "kwh": round(block.kwh, 2), "cost": round(block.cost, 2), "estimated": block.estimated,
+                       "source": "grid"}
+                      for block in schedule.blocks),
+                    *planner.solar.blocks(),
+                ], key=lambda block: dt_util.parse_datetime(block["start"])),
+                "solar_kwh": planner.solar.plan.kwh,
                 "deadline": planner.deadline,
                 # The ready-by time's own target (week plan, one-time time) and what set it.
                 "deadline_target": planner.active_target,

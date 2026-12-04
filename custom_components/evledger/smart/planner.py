@@ -72,6 +72,7 @@ from .const import (
     MIN_USE_HISTORY_DAYS,
     NOW_DONE_MINUTES,
     OUTAGE_MIN_MINUTES,
+    SOLAR_TICK_SECONDS,
     START_DELAY_SECONDS,
     STARTUP_GRACE_SECONDS,
     STATUS_AWAITING_CONFIRMATION,
@@ -87,6 +88,7 @@ from .const import (
     STATUS_STOPPED_EXTERNALLY,
     STATUS_UNKNOWN,
     STATUS_WAITING,
+    STATUS_WAITING_SUN,
     UNPLUG_GRACE_SECONDS,
     USE_DAYS,
     VEHICLE_AUTO,
@@ -107,10 +109,12 @@ from .plan import (
     MODE_OFF,
     MODE_PRICE_CAP,
     MODE_SMART,
+    MODE_SOLAR,
     RESOLUTION_HOUR,
     RESOLUTION_QUARTER,
     RESOLUTIONS,
     SLOT_MINUTES,
+    SOLAR_MODES,
     Constraint,
     PlanInput,
     PlanResult,
@@ -128,6 +132,8 @@ from .plan import (
 )
 from .routines import Routines
 from .setup import is_forecast
+from .solar import REASON_TARGET, SolarPlan
+from .solar_charging import SolarCharging
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -342,6 +348,8 @@ class ChargePlanner:
         self.notify.quiet_window = lambda: (self.flags["quiet_night"], self.times["quiet_from"],
                                             self.times["quiet_until"])
         self.routines = Routines(self)
+        # Charging on the solar surplus (the "solar" and "solar_cheapest" plans), with a grid power sensor.
+        self.solar = SolarCharging(self)
         self._guessed: vehicles.Vehicle | None = None
         self._started_at: datetime | None = None
         # Fetches the car's data again when the car integrations have none (after a restart).
@@ -464,6 +472,9 @@ class ChargePlanner:
         watched.extend(self.routines.climate_entities())
         self._unsubs.append(async_track_state_change_event(self.hass, list(dict.fromkeys(watched)), self._on_state))
         self._unsubs.append(async_track_time_interval(self.hass, self._on_tick, timedelta(minutes=1)))
+        if self.solar.configured:
+            self._unsubs.append(async_track_time_interval(self.hass, self._on_solar_tick,
+                                                          timedelta(seconds=SOLAR_TICK_SECONDS)))
         self._unsubs.append(self.notify.async_listen(self))
         # Act as soon as the first minute after a start is over, not at the next minute tick.
         self._unsubs.append(async_call_later(self.hass, STARTUP_GRACE_SECONDS + 1, self._on_recheck))
@@ -483,6 +494,18 @@ class ChargePlanner:
     @callback
     def _on_state(self, _event: Event) -> None:
         self.async_recalculate()
+
+    @callback
+    def _on_solar_tick(self, _now) -> None:
+        """Read the surplus: a start or stop on the sun re-plans at once, otherwise only the current follows it."""
+        now = dt_util.now()
+        changed = self._optional("solar surplus", lambda: self.solar.tick(now), False)
+        if changed:
+            self.async_recalculate()
+            return
+        self._optional("solar current", lambda: self.solar.apply(now))
+        if self.solar.report_due():
+            self.notify_listeners()
 
     @callback
     def _on_recheck(self, _now) -> None:
@@ -551,6 +574,10 @@ class ChargePlanner:
 
     @callback
     def async_set_mode(self, mode: str, restore: bool = False) -> None:
+        if mode in SOLAR_MODES and not self.solar.configured:
+            _LOGGER.warning("%s: %s needs a grid power sensor (Solceller in the setup); the plan is kept",
+                            self.entry.title, mode)
+            return
         if (mode == MODE_NOW and not restore and self.shared and self.charger_state in CONNECTED
                 and self.share.owner() is not self):
             # "Charge now" on a car that is not told to be on the shared charger: it is this one.
@@ -578,7 +605,7 @@ class ChargePlanner:
     @callback
     def async_set_default_mode(self, mode: str, restore: bool = False) -> None:
         """Choose the default plan. A plan that was running as the old default follows the new one."""
-        if mode not in DEFAULT_MODES:
+        if mode not in DEFAULT_MODES or (mode in SOLAR_MODES and not self.solar.configured):
             return
         previous, self.default_mode = self.default_mode, mode
         if not restore and mode != previous and self.mode == previous:
@@ -1229,7 +1256,15 @@ class ChargePlanner:
                                          lambda: self._limit_view(now, soc, plan_for, constraints, ordered))
         if self.limit_view is None:
             self._limit_params = None  # no view (or it failed): "Vent med resten" falls back to the plan to the target
-        self.schedule = plan_for(self.mode, constraints)
+        if self.mode in SOLAR_MODES and self.solar.configured:
+            # The sun first ("Sol + billigst": the rest in the cheapest slots before the ready-by times).
+            # A fault in the solar part (a strange forecast) falls back to the plan without the sun.
+            self.schedule = self._optional("solar plan", lambda: self.solar.schedule(now, soc, plan_for, timeline),
+                                           None) or plan_for(MODE_SMART if self.mode != MODE_SOLAR else MODE_OFF,
+                                                             self.constraints(now, MODE_SMART))
+        else:
+            self.solar.plan = SolarPlan()
+            self.schedule = plan_for(self.mode, constraints)
         # The level the plan reaches while it waits with the rest (the fixed answer, or the one worked out now).
         self.wait_soc = (round(self._soc_after(self.schedule.energy_kwh, soc), 1)
                          if self.limit_wait and (self.wait_params or self._limit_params) and soc is not None else None)
@@ -1243,6 +1278,7 @@ class ChargePlanner:
         self._optional("plug-in reminder", lambda: self.routines.plug_soon(now))
         self._optional("cheap power message", lambda: self.routines.low_price(now))
         self._control(now)
+        self._optional("solar current", lambda: self.solar.apply(now))
         self._optional("warnings", lambda: self._warn(now))
         self._optional("charger offline check", lambda: self.routines.check_offline(now))
         self._optional("charger stop check", lambda: self.routines.check_stop(now))
@@ -1275,6 +1311,7 @@ class ChargePlanner:
             or now - self._disconnected_since >= timedelta(seconds=UNPLUG_GRACE_SECONDS))
         if event == ChargerEvent.UNPLUGGED:
             self._hold_until = None
+            self.solar.regulator.reset()
         elif event == ChargerEvent.PLUGGED and new_plug:
             self._alerted.clear()
             self.warned.clear()
@@ -1418,9 +1455,13 @@ class ChargePlanner:
             return False
         if self.heat_hold(now):
             return True
+        if self.mode == MODE_SOLAR:
+            return self.solar.wants_charge(now)  # only the surplus: no prices needed
         if not self.slot_count and self._restored_ahead(now) and self.mode != MODE_NOW:
             # No prices yet (just restarted): follow the plan from before the restart.
             return any(start <= now < end for start, end in self.restored_blocks)
+        if self.mode in SOLAR_MODES and not self.schedule.charge_now:
+            return self.solar.wants_charge(now)  # between the grid's periods: on the surplus
         if self.schedule.charge_now:
             if self.charger_state == ChargerState.CHARGING and self.mode in HOLD_MODES:
                 # Keep going to the end of the quarter, so small plan changes do not toggle the charger.
@@ -1434,7 +1475,9 @@ class ChargePlanner:
 
     @callback
     def _control(self, now: datetime) -> None:
+        self.solar.reason = None
         desired = self.charge_desired = self.desired(now)
+        self.solar.update_reason()
         if self.backend is None:
             self.status = STATUS_PLAN_ONLY
             return
@@ -1804,6 +1847,8 @@ class ChargePlanner:
             return STATUS_NOT_RESPONDING
         if self.mode == MODE_OFF:
             return STATUS_PAUSED
+        if self.mode in SOLAR_MODES and not desired and not self.schedule.charge_now and not self.car_full:
+            return STATUS_DONE if self.solar.reason == REASON_TARGET else STATUS_WAITING_SUN
         if desired:
             return STATUS_STARTING
         if self._battery_soc() is None and not self.soc_assumed:

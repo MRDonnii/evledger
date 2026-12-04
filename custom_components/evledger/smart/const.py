@@ -98,6 +98,32 @@ CONF_CAR_TRACKER = "car_tracker"
 # The car's climate entity, when it is not on the battery sensor's device (another car integration sends the
 # commands, e.g. Teslemetry or Tesla Fleet next to Tesla Custom).
 CONF_CAR_CLIMATE = "car_climate_entity"
+# Solar charging (Claude AI, 2026-12-04): the grid's power (+ import, - export, or turned with the invert option), the
+# panels, the home battery and a forecast, all from the optional "Solceller" step.
+CONF_SOLAR_SETUP = "solar_setup"  # on the smart charging form: show the solar step
+CONF_SOLAR_GRID = "solar_grid_entity"
+CONF_SOLAR_GRID_INVERT = "solar_grid_invert"
+CONF_SOLAR_PV = "solar_pv_entity"
+CONF_SOLAR_BATTERY_SOC = "solar_battery_soc_entity"
+CONF_SOLAR_BATTERY_POWER = "solar_battery_power_entity"
+CONF_SOLAR_BATTERY_INVERT = "solar_battery_invert"
+CONF_SOLAR_FORECAST = "solar_forecast_entities"
+CONF_SOLAR_EXPORT_PRICE = "solar_export_price"
+CONF_SOLAR_CHARGER_POWER = "solar_charger_power_entity"
+CONF_SOLAR_CURRENT = "solar_current_entity"
+CONF_SOLAR_PHASES = "solar_phases"
+CONF_SOLAR_MAX_CURRENT = "solar_max_current"
+# The charger's own solar mode (e.g. Huawei SCharger "green_power_priority"): EV Ledger only switches a select.
+CONF_SOLAR_GREEN = "solar_green_mode"
+CONF_SOLAR_GREEN_SELECT = "solar_green_select"
+CONF_SOLAR_GREEN_OPTION = "solar_green_option"
+CONF_SOLAR_NORMAL_OPTION = "solar_normal_option"
+SOLAR_KEYS = (CONF_SOLAR_GRID, CONF_SOLAR_GRID_INVERT, CONF_SOLAR_PV, CONF_SOLAR_BATTERY_SOC, CONF_SOLAR_BATTERY_POWER,
+              CONF_SOLAR_BATTERY_INVERT, CONF_SOLAR_FORECAST, CONF_SOLAR_EXPORT_PRICE, CONF_SOLAR_CHARGER_POWER,
+              CONF_SOLAR_CURRENT, CONF_SOLAR_PHASES, CONF_SOLAR_MAX_CURRENT, CONF_SOLAR_GREEN,
+              CONF_SOLAR_GREEN_SELECT, CONF_SOLAR_GREEN_OPTION, CONF_SOLAR_NORMAL_OPTION)
+# How often the solar surplus is read and the current adjusted (seconds).
+SOLAR_TICK_SECONDS = 30
 
 STATUS_PLAN_ONLY = "plan_only"
 STATUS_MANUAL = "manual"
@@ -112,11 +138,12 @@ STATUS_STARTING = "starting"
 STATUS_DONE = "done"
 STATUS_WAITING = "waiting"
 STATUS_AWAITING_CONFIRMATION = "awaiting_confirmation"
+STATUS_WAITING_SUN = "waiting_sun"
 # Without an answer on the phone, the cheapest plan runs anyway after this long.
 CONFIRM_TIMEOUT_MINUTES = 60
 STATUSES = [STATUS_PLAN_ONLY, STATUS_MANUAL, STATUS_DISCONNECTED, STATUS_OTHER_CAR, STATUS_UNKNOWN,
             STATUS_CHARGING, STATUS_STOPPED_EXTERNALLY, STATUS_NOT_RESPONDING, STATUS_PAUSED,
-            STATUS_STARTING, STATUS_DONE, STATUS_WAITING, STATUS_AWAITING_CONFIRMATION]
+            STATUS_STARTING, STATUS_DONE, STATUS_WAITING, STATUS_AWAITING_CONFIRMATION, STATUS_WAITING_SUN]
 
 # A second "charging started" message only after this long (the car pausing or a charger reboot is no new start).
 STARTED_NOTE_QUIET_MINUTES = 30
