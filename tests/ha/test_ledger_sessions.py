@@ -147,3 +147,45 @@ def test_a_record_with_a_field_from_a_newer_version_loads():
                            "end_lat": None, "end_lon": None, "start_battery_pct": None, "end_battery_pct": None,
                            "from_a_newer_version": 1})
     assert trip.distance_km == 2.0
+
+
+async def test_a_counter_without_a_number_at_the_start_does_not_count_the_period_before(hass: HomeAssistant, request):
+    # Claude AI, 2026-12-05: the counter had no number when the second period began, which counted it from zero.
+    entry, _ = await setup(hass, request)
+    await step(hass, entry, 0, 0.0)
+    await step(hass, entry, 11000, 0.0)
+    await step(hass, entry, 11000, 8.0)
+    await step(hass, entry, 0, 8.0)
+    hass.states.async_set("sensor.charger_session", "unavailable")
+    hass.states.async_set("sensor.charger_power", "11000", {"unit_of_measurement": "W"})
+    await hass.data[DOMAIN][entry.entry_id].async_refresh()
+    await hass.async_block_till_done()
+    await step(hass, entry, 11000, 8.0)
+    await step(hass, entry, 11000, 15.0)
+    await step(hass, entry, 0, 15.0)
+    assert [c.kwh for c in home_charges(hass, entry)] == [pytest.approx(8.0), pytest.approx(7.0)]
+
+
+async def test_a_charge_over_midnight_is_not_counted_on_both_days(hass: HomeAssistant, request, freezer):
+    from datetime import datetime, timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    freezer.move_to(datetime(2026, 12, 9, 22, 0, tzinfo=dt_util.get_default_time_zone()))
+    entry, _ = await setup(hass, request)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    await step(hass, entry, 0, 0.0)
+    await step(hass, entry, 11000, 0.0)
+    await step(hass, entry, 11000, 10.0)
+    assert coordinator.home_energy(dt_util.start_of_local_day()) == pytest.approx(10.0)
+    freezer.tick(timedelta(hours=2))  # 00:00
+    await step(hass, entry, 11000, 12.0)
+    today = dt_util.start_of_local_day()
+    assert coordinator.home_energy(today) == pytest.approx(2.0), "only what came after midnight"
+    await step(hass, entry, 11000, 15.0)
+    await step(hass, entry, 0, 15.0)
+    charge = home_charges(hass, entry)[-1]
+    assert charge.kwh == pytest.approx(15.0) and charge.kwh_before_midnight == pytest.approx(10.0)
+    assert coordinator.home_energy(today) == pytest.approx(5.0)
+    assert coordinator.home_energy(today.replace(day=1)) == pytest.approx(15.0), "the whole charge in the month"
+    assert coordinator.home_energy() == pytest.approx(15.0)

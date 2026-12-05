@@ -26,7 +26,7 @@ class TeslaModelSpec(TypedDict):
 TESLA_MODEL_SPECS: dict[str, TeslaModelSpec] = {
     # --- Model 3 (2017-2023, pre-"Highland" refresh) ---
     "model3_2017_sr_rwd": {
-        "label": "Model 3 Standard Range/Standard Range Plus RWD (2019-2023)",
+        "label": "Model 3 Standard Range/Standard Range Plus RWD (2019-2020)",  # 2021+ RWD is the LFP entry
         "battery_kwh": 55.0,
         "wltp_wh_per_km": 149,
     },

@@ -25,6 +25,7 @@ from .const import (
     CONF_CAR_PLUGGED_ENTITY,
     CONF_CAR_TRACKER,
     CONF_CHARGER_ENERGY_ENTITY,
+    CONF_CHARGER_POWER_ENTITY,
     CONF_CHARGER_TYPE,
     CONF_PRICE_ENTITIES,
     CONF_SMART_CHARGE,
@@ -103,6 +104,9 @@ def planner_options_from(hass: HomeAssistant, data, smart: dict) -> dict:
         options[CONF_CHARGER_TYPE] = CHARGER_ZAPTEC if zaptec_mode else CHARGER_NONE
     if options[CONF_CHARGER_TYPE] == CHARGER_ZAPTEC and not options.get(CONF_ZAPTEC_MODE_ENTITY) and zaptec_mode:
         options[CONF_ZAPTEC_MODE_ENTITY] = zaptec_mode
+    if data.get(CONF_ZAPTEC_POWER_ENTITY):
+        # The charger's power: when it charged, for learning the charging power.
+        options[CONF_CHARGER_POWER_ENTITY] = data[CONF_ZAPTEC_POWER_ENTITY]
     if (options.get(CONF_SOLAR_GRID) and not options.get(CONF_SOLAR_CHARGER_POWER)
             and data.get(CONF_ZAPTEC_POWER_ENTITY)):
         # Solar charging: the charger's power is part of the surplus (the ledger's Zaptec power sensor).

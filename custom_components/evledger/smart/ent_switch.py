@@ -41,6 +41,9 @@ FLAG_ICONS = {"notify_start": "mdi:ev-station", "notify_done": "mdi:battery-chec
 class PlanFlag(EvSmartChargeListenerEntity, SwitchEntity, RestoreEntity):
     """An on/off setting of the planner (planner.flags)."""
 
+    # When the charger delivered power (for learning the charging power): kept across a restart, not in the history.
+    _unrecorded_attributes = frozenset({"energized"})
+
     def __init__(self, planner, key: str) -> None:
         super().__init__(planner, key)
         self._attr_icon = FLAG_ICONS[key]
@@ -71,9 +74,7 @@ class PlanFlag(EvSmartChargeListenerEntity, SwitchEntity, RestoreEntity):
         if last and self._attr_translation_key == "notify_done":
             routines.restore_run(last.attributes.get("charge_run"))
         if last and self._attr_translation_key == "learn" and isinstance(last.attributes.get("learned"), dict):
-            routines.learned = {key: value for key, value in last.attributes["learned"].items()
-                                if isinstance(value, (int, float))}
-            routines.apply_learned()
+            routines.restore_learned(last.attributes["learned"], last.attributes.get("energized"))
         if last and self._attr_translation_key == "low_price_alert":
             routines.low_sent = dt_util.parse_datetime(str(last.attributes.get("last_sent") or ""))
         if last and self._attr_translation_key == "monthly_summary":
@@ -97,7 +98,8 @@ class PlanFlag(EvSmartChargeListenerEntity, SwitchEntity, RestoreEntity):
             return {"charge_run": routines.run.as_dict() if routines.run.active else None}
         if self._attr_translation_key == "learn":
             # What was learned from the ledger's charges, and how many charges it rests on.
-            return {"learned": {key: round(value, 3) for key, value in routines.learned.items()}}
+            return {"learned": {key: round(value, 3) for key, value in routines.learned.items()},
+                    "energized": routines.energized.as_dict()}
         if self._attr_translation_key == "monthly_summary":
             # A copy: the same dict changed in place would not count as a change, and the old (empty) value would be
             # what survives a restart.

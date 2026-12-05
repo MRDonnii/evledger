@@ -5,7 +5,7 @@ import logging
 import math
 import re
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -590,9 +590,17 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if charge.ended_at:
                 ended = dt_util.parse_datetime(charge.ended_at)
                 if since is None or (ended is not None and ended >= since):
-                    total += charge.kwh or 0.0
+                    kwh = charge.kwh or 0.0
+                    midnight = dt_util.parse_datetime(charge.midnight_at or "")
+                    if since is not None and midnight == since and charge.kwh_before_midnight is not None:
+                        kwh = max(kwh - charge.kwh_before_midnight, 0.0)  # only what came after midnight
+                    total += kwh
             else:
-                total += self.running_kwh(charge.id)
+                running = self.running_kwh(charge.id)
+                meter = self.store.meter(charge.id) or {}
+                if since is not None and (before := _before_midnight(meter, since)) is not None:
+                    running = max(running - before, 0.0)
+                total += running
         return round(total, 2)
 
     def running_kwh(self, charge_id: str) -> float:
@@ -833,6 +841,10 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         counter = next((s.session_energy_kwh for s in live_states.values() if s.session_energy_kwh is not None), None)
 
         if open_home is not None and counter is not None:
+            if self.store.meter(open_home.id) is None:
+                # The counter had no number when the charge began (Claude AI, 2026-12-05): count from its first
+                # number, else the end took the whole plug-in's total (also the periods before) as this charge.
+                await self.store.async_set_meter_start(open_home.id, counter)
             self._meter_tick(open_home, counter, now)
 
         if home_charging and open_home is None:
@@ -975,6 +987,13 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             cost += added * price
             priced += added
         values = {"kwh": start, "last": counter, "cost": round(cost, 5), "priced": round(priced, 5)}
+        # The counter at the first look on a new local day: the energy of today is what came after it.
+        today = dt_util.as_local(now).date().isoformat()
+        values["day"] = today
+        if meter.get("day") not in (None, today) and last is not None:
+            values["day_kwh"] = last
+        elif meter.get("day_kwh") is not None:
+            values["day_kwh"] = meter["day_kwh"]
         if any(meter.get(key) != value for key, value in values.items()):
             self.store.update_meter(charge.id, values)
 
@@ -1003,6 +1022,11 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if total is not None and start is not None and total >= start:
             total = round(total - start, 3)
         charge.kwh = total
+        if start is not None and meter.get("day_kwh") is not None and meter.get("day"):
+            midnight = _midnight(meter["day"])
+            if midnight is not None and charge.started_at and dt_util.parse_datetime(charge.started_at) < midnight:
+                charge.midnight_at = midnight.isoformat()
+                charge.kwh_before_midnight = round(max(float(meter["day_kwh"]) - start, 0.0), 3)
 
         # A billed cost (Monta) first, then the energy priced while it was counted, then the price at the end.
         cost = self._billed_cost(now, charge.kwh, spot=False, started=dt_util.parse_datetime(charge.started_at or ""))
@@ -1033,3 +1057,21 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             charge.price_currency,
             charge.price or 0,
         )
+
+
+def _midnight(day: str) -> datetime | None:
+    """The local midnight at the start of an ISO day."""
+    try:
+        return dt_util.start_of_local_day(date.fromisoformat(day))
+    except ValueError:
+        return None
+
+
+def _before_midnight(meter: dict, since: datetime) -> float | None:
+    """What the running home charge counted before since, when since is the midnight it last ran through."""
+    start, day_kwh, day = meter.get("kwh"), meter.get("day_kwh"), meter.get("day")
+    if not (isinstance(start, (int, float)) and isinstance(day_kwh, (int, float)) and day):
+        return None
+    if _midnight(day) != since:
+        return None
+    return max(day_kwh - start, 0.0)

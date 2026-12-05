@@ -247,7 +247,8 @@ async def test_an_old_saved_charge_is_not_counted(hass: HomeAssistant, request, 
 async def test_learned_values_and_the_monthly_summary_survive(hass: HomeAssistant, request):
     restore(hass, [
         State("switch.bil_learn_charging_power_and_efficiency", "on",
-              {"learned": {"power_kw": 10.4, "power_samples": 3, "efficiency": 0.87, "efficiency_samples": 2}}),
+              {"learned": {"power_kw": 10.4, "power_samples": 3, "efficiency": 0.87, "efficiency_samples": 2,
+                           "power_version": 2}}),
         State("switch.bil_monthly_summary_on_the_phone", "on", {"sent_for": "2026-09", "saved": {"2026-09": 20.5}}),
         State("select.bil_price_resolution", "hour"),
     ])

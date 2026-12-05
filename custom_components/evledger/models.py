@@ -102,6 +102,10 @@ class ChargeSession:
     operator: str | None = None
     station_kw: float | None = None  # the station's highest power: a fast charger (FAST_KW and up) may cost more
     station_id: str | None = None  # the operator's own (AFIR) station, whose ad hoc price the charge gets
+    # A home charge over midnight: the last local midnight it ran through and the kWh before it, so the energy of
+    # today (and of the month) does not count the evening before again (Claude AI, 2026-12-05)
+    midnight_at: str | None = None
+    kwh_before_midnight: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

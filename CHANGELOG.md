@@ -4,6 +4,34 @@ What changed in each version of EV Ledger. A new version in `manifest.json` on `
 with its section below as the release notes. Versions before 0.7.2: see the
 [releases](https://github.com/MRDonnii/evledger/releases).
 
+## [0.17.1] - 2026-12-05
+
+### Fixed
+- **The learned charging power was far too low.** It was the session's kWh over the whole session, also the time the
+  car waited for the planned start, the breaks between the plan's periods and the time it sat full on the cable (one
+  car on a Zaptec charging at 10.6 kW learned 8.3 kW, so the plan started much too early). It is now learned from the
+  time the charger delivered power (its power sensor above 1 kW), kept across a restart in the learning switch's
+  `energized` attribute; a session not measured all the way through (a restart while charging, no reading) is not
+  used. Without a power sensor a session is only used when its average is at least 60 % of the power known so far.
+  Charges into the top (above 90 %) still do not count. The power learned the old way is cleared once (marked with
+  `power_version: 2`) and learned again; until two charges agree, the charging power number keeps its value. The
+  efficiency is kept. (Claude AI)
+- **The learned efficiency used old battery levels.** The level at the end of a charge is often an old cloud reading
+  while charging (too low: the efficiency came out too low). When it is more than 3 minutes old, the first newer
+  reading within an hour is used (while the car is home and not charging again). A later period that starts below
+  where the plug-in's last period ended (an old reading from before it) is not used for the efficiency. (Claude AI)
+- **A period whose session counter had no number at its start counted the whole plug-in** (also the periods before
+  it): it now counts from the counter's first number. (Claude AI)
+- **A home charge over midnight counted the evening before again in the energy of today** (and the month's for a
+  charge over the 1st). The counter at midnight is kept; the charge records `midnight_at` and `kwh_before_midnight`.
+  (Claude AI)
+- **"Spar X kr" in the plan message compared plans with different energy**: a plan that charges less (a short
+  window, waiting with the rest, a price cap) showed a saving although it was dearer per kWh. The saving is now for
+  the same energy. (Claude AI)
+- A learned charging power above 22 kW (the number's maximum, AC at most 3 × 32 A) is not used. The Model 3
+  "Standard Range/Standard Range Plus" choice is labelled 2019-2020 (the 2021-2023 RWD is the LFP choice, 57.5 kWh).
+  (Claude AI)
+
 ## [0.17.0] - 2026-12-04
 
 ### Added

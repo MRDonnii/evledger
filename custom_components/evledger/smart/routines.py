@@ -26,10 +26,14 @@ from .const import (
     CONF_TRIP_CALENDAR,
     CONF_TRIP_KEYWORD,
     LEARN_EFFICIENCY_RANGE,
+    LEARN_GAP_SHARE,
+    LEARN_LATE_READING_MINUTES,
     LEARN_MIN_HOURS,
     LEARN_MIN_SAMPLES,
     LEARN_MIN_SOC_GAIN,
     LEARN_POWER_RANGE,
+    LEARN_POWER_VERSION,
+    LEARN_READING_MAX_AGE,
     LEARN_TOP_SOC,
     LEARN_WEIGHT,
     LOW_PRICE_EVERY_HOURS,
@@ -50,7 +54,9 @@ from .const import (
     STOP_FAILED_ALERT_MINUTES,
 )
 from .control import CONNECTED, Action, ChargerState
+from .energized import EnergizedTracker
 from .plan import MODE_MANUAL, MODE_NOW, MODE_OFF, finite
+from .solar import to_watts
 
 # A phone answer with a name and one number up to this is a price per kWh ("Clever 3,95"), above it the charge's total
 PER_KWH_MAX = 15.0
@@ -192,7 +198,12 @@ class Routines:
         # Calendar events whose trip was cleared by hand: not added again.
         self.dismissed: set[str] = set()
         # Learned from the ledger's charges: charging power and efficiency with how many charges they rest on.
-        self.learned: dict[str, float] = {}
+        # power_version: how the power was learned (older values are cleared once, see restore_learned).
+        self.learned: dict[str, float] = {"power_version": LEARN_POWER_VERSION}
+        # When the charger delivered power (the charging power is learned from that time), kept across a restart.
+        self.energized = EnergizedTracker()
+        # A charge whose battery level at the end was an old reading: waiting for the next reading for the efficiency.
+        self._pending_efficiency: dict[str, Any] | None = None
         # The plan start a "plug in soon" reminder was sent for; the low price message: below now, and when sent.
         self.soon_sent: datetime | None = None
         self._was_below = False
@@ -415,8 +426,9 @@ class Routines:
 
     def charge_finished(self, charge: Any) -> None:
         """A home charging session ended in the ledger (with its kWh and price)."""
+        before = self.run.end_soc if self.run.sessions else None  # the level the plug-in's last period ended at
         self.run.add(charge)
-        self.learn(charge)
+        self.learn(charge, before)
         self.planner.async_recalculate()
 
     def note_plan(self, now: datetime) -> None:
@@ -434,7 +446,47 @@ class Routines:
 
     # -- learning the charging power and efficiency ---------------------------------------------
 
-    def learn(self, charge: Any) -> None:
+    def charger_power(self, now: datetime, state: Any) -> None:
+        """A reading of the charger's power sensor (a state, or None when the sensor is gone)."""
+        watts = None
+        if state is not None and state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            watts = to_watts(state.state, state.attributes.get("unit_of_measurement"))
+        self.energized.update(now, watts)
+
+    def restore_learned(self, learned: Any, energized: Any = None) -> None:
+        """What was learned before a restart. Power learned the old way (from the whole session, also the time the
+        car waited or paused, so too low) is cleared once and learned again; the efficiency is kept."""
+        if isinstance(learned, dict):
+            self.learned = {key: value for key, value in learned.items()
+                            if isinstance(value, (int, float)) and not isinstance(value, bool)}
+        if int(self.learned.get("power_version") or 0) < LEARN_POWER_VERSION:
+            self.learned.pop("power_kw", None)
+            self.learned.pop("power_samples", None)
+            self.learned["power_version"] = LEARN_POWER_VERSION
+        self.energized.restore(energized, dt_util.utcnow())
+        self.apply_learned()
+
+    def _session_power(self, charge: Any, started: datetime, ended: datetime) -> float | None:
+        """The charging power of a session: its kWh over the time the charger delivered power. Without a power
+        sensor the whole session, but only when its average does not show waits or breaks."""
+        p = self.planner
+        entity = p.charger_power_entity
+        if entity and self.hass.states.get(entity) is not None:
+            hours = self.energized.hours(started, ended)
+            if hours is None or hours < LEARN_MIN_HOURS:
+                return None  # not measured all through (a restart, no reading) or too short
+            return charge.kwh / hours
+        hours = (ended - started).total_seconds() / 3600
+        if hours < LEARN_MIN_HOURS:
+            return None
+        power = charge.kwh / hours
+        known = (self.learned.get("power_kw") if int(self.learned.get("power_samples") or 0) > 0
+                 else p.settings.get("charge_power_kw"))
+        if known and power < LEARN_GAP_SHARE * float(known):
+            return None  # the car waited or paused during the session: its average is not the charging power
+        return power
+
+    def learn(self, charge: Any, before: float | None = None) -> None:
         """Learn the charging power and the efficiency (energy into the battery per kWh from the charger) from the
         ledger's home charges, and plan with them once a couple of charges agree."""
         p = self.planner
@@ -442,22 +494,57 @@ class Routines:
         ended = dt_util.parse_datetime(charge.ended_at or "")
         if not (started and ended and charge.kwh and charge.kwh > 0):
             return
-        hours = (ended - started).total_seconds() / 3600
         begin, end = charge.start_battery_pct, charge.end_battery_pct
         learned = self.learned
-        # The power from charges of half an hour or more below the top, where cars charge slower.
-        if hours >= LEARN_MIN_HOURS and (end is None or end <= LEARN_TOP_SOC):
-            power = charge.kwh / hours
-            if LEARN_POWER_RANGE[0] <= power <= LEARN_POWER_RANGE[1]:
+        # The power from charges below the top, where cars charge slower.
+        if end is None or end <= LEARN_TOP_SOC:
+            power = self._session_power(charge, started, ended)
+            if power is not None and LEARN_POWER_RANGE[0] <= power <= LEARN_POWER_RANGE[1]:
                 learned["power_kw"] = _average(learned.get("power_kw"), power)
                 learned["power_samples"] = int(learned.get("power_samples") or 0) + 1
-        # The efficiency from charges that raised the battery level by enough to measure it.
-        if begin is not None and end is not None and end - begin >= LEARN_MIN_SOC_GAIN and p.capacity > 0:
-            efficiency = (end - begin) / 100 * p.capacity / charge.kwh
-            if LEARN_EFFICIENCY_RANGE[0] <= efficiency <= LEARN_EFFICIENCY_RANGE[1]:
-                learned["efficiency"] = _average(learned.get("efficiency"), efficiency)
-                learned["efficiency_samples"] = int(learned.get("efficiency_samples") or 0) + 1
+                learned["power_version"] = LEARN_POWER_VERSION
+        # The efficiency from charges that raised the battery level by enough to measure it. The level at the end
+        # must be a fresh reading: cloud readings can be up to an hour old while charging, which made the efficiency
+        # too low. Else the next reading after the end is used (while the car is still home and not charging).
+        self._pending_efficiency = None
+        if begin is not None and before is not None and begin < before - 0.5:
+            # The level at the start is below where the plug-in's last period ended: an old reading (the car slept
+            # between the periods), which made the efficiency too high.
+            begin = None
+        if begin is not None and end is not None:
+            _soc, at = p._reading()
+            if at is not None and (ended - at).total_seconds() > LEARN_READING_MAX_AGE:
+                self._pending_efficiency = {"begin": begin, "kwh": charge.kwh, "ended": ended, "at": at}
+            else:
+                self._learn_efficiency(begin, end, charge.kwh)
         self.apply_learned()
+
+    def late_reading(self, now: datetime) -> None:
+        """The battery level for a charge that ended on an old reading: the first newer reading."""
+        pending = self._pending_efficiency
+        if pending is None:
+            return
+        p = self.planner
+        if now - pending["ended"] > timedelta(minutes=LEARN_LATE_READING_MINUTES) or p.car_home() is False:
+            self._pending_efficiency = None  # no new reading in time, or the car drove off
+            return
+        soc, at = p._reading()
+        if soc is None or at is None or at <= pending["at"] or at < pending["ended"]:
+            return
+        self._pending_efficiency = None
+        if p.charging_now():
+            return  # charging again: the reading has more energy in it
+        self._learn_efficiency(pending["begin"], soc, pending["kwh"])
+        self.apply_learned()
+
+    def _learn_efficiency(self, begin: float, end: float, kwh: float) -> None:
+        p = self.planner
+        if end - begin < LEARN_MIN_SOC_GAIN or p.capacity <= 0:
+            return
+        efficiency = (end - begin) / 100 * p.capacity / kwh
+        if LEARN_EFFICIENCY_RANGE[0] <= efficiency <= LEARN_EFFICIENCY_RANGE[1]:
+            self.learned["efficiency"] = _average(self.learned.get("efficiency"), efficiency)
+            self.learned["efficiency_samples"] = int(self.learned.get("efficiency_samples") or 0) + 1
 
     def apply_learned(self) -> None:
         """Plan with the learned power and efficiency (when learning is on and enough charges agree)."""

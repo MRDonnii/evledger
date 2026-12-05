@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_HOME
@@ -72,6 +72,15 @@ def tracker_for(service: str) -> str:
     """The Companion app's device tracker for its notify service (notify.mobile_app_<device>)."""
     return f"device_tracker.{service.removeprefix('notify.').removeprefix('mobile_app_')}"
 
+
+
+def plan_saving(now: Any, schedule: Any) -> float:
+    """What the plan saves against charging right away, for the same energy (Claude AI, 2026-12-05): a plan that
+    charges less (a short window, waiting with the rest, a price cap) was shown as a saving although it was dearer
+    per kWh."""
+    if not (now and now.cost and now.energy_kwh and schedule.cost is not None and schedule.energy_kwh):
+        return 0.0
+    return now.cost / now.energy_kwh * schedule.energy_kwh - schedule.cost
 
 class PhoneNotifier:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry, options: Callable[[], dict]) -> None:
@@ -185,7 +194,7 @@ class PhoneNotifier:
         lines.append(time_line)
         price = f"Pris: {money(schedule.cost or 0)}"
         now = planner.alternatives.get(MODE_NOW)
-        saving = now.cost - schedule.cost if now and now.cost and schedule.cost is not None else 0
+        saving = plan_saving(now, schedule)
         if planner.mode != MODE_NOW and saving >= 0.5:
             price += f" (spar {money(saving)})"
         lines.append(price)

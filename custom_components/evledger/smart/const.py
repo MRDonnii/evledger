@@ -115,6 +115,8 @@ CONF_SOLAR_BATTERY_INVERT = "solar_battery_invert"
 CONF_SOLAR_FORECAST = "solar_forecast_entities"
 CONF_SOLAR_EXPORT_PRICE = "solar_export_price"
 CONF_SOLAR_CHARGER_POWER = "solar_charger_power_entity"
+# The ledger's charger power sensor, for learning the charging power (set from the ledger, not chosen)
+CONF_CHARGER_POWER_ENTITY = "charger_power_entity"
 CONF_SOLAR_CURRENT = "solar_current_entity"
 CONF_SOLAR_PHASES = "solar_phases"
 CONF_SOLAR_MAX_CURRENT = "solar_max_current"
@@ -161,8 +163,18 @@ LEARN_TOP_SOC = 90.0  # above this cars charge slower: those charges do not coun
 LEARN_MIN_SOC_GAIN = 10.0
 LEARN_MIN_SAMPLES = 2
 LEARN_WEIGHT = 0.3
-LEARN_POWER_RANGE = (1.0, 50.0)
+LEARN_POWER_RANGE = (1.0, 22.0)  # the "charging power" number goes from 1 to 22 kW (AC at most 3 x 32 A)
 LEARN_EFFICIENCY_RANGE = (0.7, 1.0)
+# The charging power is learned from the time the charger delivered power (Claude AI, 2026-12-05). Values learned the
+# old way (the whole session, with the waits and breaks) were too low: they are cleared once, marked by this version.
+LEARN_POWER_VERSION = 2
+# Without a power sensor a session is only used when its average is at least this share of the power known so far
+# (a lower average means the car waited or paused during the session).
+LEARN_GAP_SHARE = 0.6
+# The battery level at the end of a charge must be at most this old (s); otherwise the next reading after the end is
+# waited for, at most LEARN_LATE_READING_MINUTES (cloud readings can be up to an hour late while charging).
+LEARN_READING_MAX_AGE = 180
+LEARN_LATE_READING_MINUTES = 60
 # The monthly summary: on the first days of the month from this time (once).
 MONTHLY_AT = time(9, 0)
 MONTHLY_DAYS = 3

@@ -105,7 +105,7 @@ async def test_the_ledger_prices_energy_when_it_was_counted(hass: HomeAssistant,
 
 
 async def test_learning_the_power_and_efficiency(hass: HomeAssistant, request):
-    entry, _ = await setup(hass, request)
+    entry, _ = await setup(hass, request, charger=False)  # no power sensor: the session's average
     planner = entry.runtime_data
     start = dt_util.now() - timedelta(hours=5)
     # 1 hour, 10 kWh from the charger, 50 -> 65 % of 60 kWh: 10 kW and 0.9.

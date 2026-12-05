@@ -33,7 +33,9 @@ from .const import (
     CONF_CAR_PLUGGED_ENTITY,
     CONF_CAR_TRACKER,
     CONF_CHARGER_ENERGY_ENTITY,
+    CONF_CHARGER_POWER_ENTITY,
     CONF_PRICE_ENTITIES,
+    CONF_SOLAR_CHARGER_POWER,
     CONF_VEHICLE_MODEL,
     CONFIRM_TIMEOUT_MINUTES,
     DEFAULT_ASK_MIN_SAVING,
@@ -72,8 +74,8 @@ from .const import (
     LIMIT_LOOK_HOURS,
     MIN_USE_HISTORY_DAYS,
     NOW_DONE_MINUTES,
-    SOC_ESTIMATE_AFTER_SECONDS,
     OUTAGE_MIN_MINUTES,
+    SOC_ESTIMATE_AFTER_SECONDS,
     SOLAR_TICK_SECONDS,
     START_DELAY_SECONDS,
     STARTUP_GRACE_SECONDS,
@@ -486,6 +488,10 @@ class ChargePlanner:
         watched.extend(self.routines.climate_entities())
         self._unsubs.append(async_track_state_change_event(self.hass, list(dict.fromkeys(watched)), self._on_state))
         self._unsubs.append(async_track_time_interval(self.hass, self._on_tick, timedelta(minutes=1)))
+        if power := self.charger_power_entity:
+            # When the charger delivers power: the charging power is learned from that time (Claude AI, 2026-12-05).
+            self._unsubs.append(async_track_state_change_event(self.hass, [power], self._on_charger_power))
+            self.routines.charger_power(dt_util.utcnow(), self.hass.states.get(power))
         if self.solar.configured:
             self._unsubs.append(async_track_time_interval(self.hass, self._on_solar_tick,
                                                           timedelta(seconds=SOLAR_TICK_SECONDS)))
@@ -508,6 +514,16 @@ class ChargePlanner:
     @callback
     def _on_state(self, _event: Event) -> None:
         self.async_recalculate()
+
+    @property
+    def charger_power_entity(self) -> str | None:
+        """The charger's power sensor: the ledger's (Zaptec), else the one chosen for solar charging."""
+        return self.options.get(CONF_CHARGER_POWER_ENTITY) or self.options.get(CONF_SOLAR_CHARGER_POWER) or None
+
+    @callback
+    def _on_charger_power(self, event: Event) -> None:
+        self._optional("charger power", lambda: self.routines.charger_power(
+            dt_util.utcnow(), event.data.get("new_state")))
 
     @callback
     def _on_solar_tick(self, _now) -> None:
@@ -546,6 +562,7 @@ class ChargePlanner:
         self.routines.precondition(now)
         self.routines.monthly(now)
         self.routines.morning_check(now)
+        self._optional("late battery reading", lambda: self.routines.late_reading(dt_util.utcnow()))
 
     # -- setters used by the entities ----------------------------------------------------------
 
