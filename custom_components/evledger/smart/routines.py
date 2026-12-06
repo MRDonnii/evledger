@@ -496,8 +496,9 @@ class Routines:
             return
         begin, end = charge.start_battery_pct, charge.end_battery_pct
         learned = self.learned
-        # The power from charges below the top, where cars charge slower.
-        if end is None or end <= LEARN_TOP_SOC:
+        # The power from charges below the top, where cars charge slower, and not throttled by solar regulation.
+        solar_throttled = bool(getattr(getattr(p, "solar", None), "_solar_used", False))
+        if (end is None or end <= LEARN_TOP_SOC) and not solar_throttled:
             power = self._session_power(charge, started, ended)
             if power is not None and LEARN_POWER_RANGE[0] <= power <= LEARN_POWER_RANGE[1]:
                 learned["power_kw"] = _average(learned.get("power_kw"), power)

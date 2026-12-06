@@ -100,11 +100,21 @@ def parse_price_attributes(attributes: dict, estimated: bool = False) -> list[Pr
             price = finite(_first(item, PRICE_KEYS))
             if start is None or start.tzinfo is None or price is None:
                 continue
+            start_utc = start.astimezone(UTC)
             end = _to_datetime(_first(item, END_KEYS))
-            raw.append((start, end if end and end.tzinfo else None, price))
+            end_utc = end.astimezone(UTC) if end and end.tzinfo else None
+            raw.append((start_utc, end_utc, price, start.tzinfo))
     raw.sort(key=lambda entry: entry[0])
+    # Deduplicate identical UTC start timestamps so step calculation never sees a zero-length interval.
+    deduped = []
+    seen_starts: set[datetime] = set()
+    for entry in raw:
+        if entry[0] not in seen_starts:
+            seen_starts.add(entry[0])
+            deduped.append(entry)
+    raw = deduped
     slots: dict[datetime, PriceSlot] = {}
-    for index, (start, end, price) in enumerate(raw):
+    for index, (start, end, price, orig_tz) in enumerate(raw):
         following = raw[index + 1][0] if index + 1 < len(raw) else None
         previous = raw[index - 1][0] if index else None
         if end is not None:
@@ -125,20 +135,24 @@ def parse_price_attributes(attributes: dict, estimated: bool = False) -> list[Pr
         end = min(end, start + LONGEST_PRICE)  # a broken end (the year 2100) must not make millions of quarters
         cursor = start
         while cursor + SLOT <= end:
-            slots.setdefault(cursor, PriceSlot(cursor, cursor + SLOT, price, estimated))
+            slot_start = cursor.astimezone(orig_tz) if orig_tz is not None else cursor
+            slot_end = (cursor + SLOT).astimezone(orig_tz) if orig_tz is not None else cursor + SLOT
+            slots.setdefault(cursor, PriceSlot(slot_start, slot_end, price, estimated))
             cursor += SLOT
-    return sorted(slots.values(), key=lambda slot: slot.start)
+    return [slots[key] for key in sorted(slots)]
 
 
 def next_deadline(now: datetime, ready_by: time, weekend: time | None = None) -> datetime:
     """The next occurrence of the ready-by clock time, in now's time zone. With a weekend time, Saturdays and
     Sundays use that one instead (e.g. later than on workdays)."""
+    now_utc = now.astimezone(UTC)
     for days in range(8):
         day = now.date() + timedelta(days=days)
         clock = weekend if weekend is not None and day.weekday() >= 5 else ready_by
-        candidate = datetime.combine(day, clock, tzinfo=now.tzinfo)
-        if candidate > now:
-            return candidate
+        for fold in (0, 1):
+            candidate = datetime.combine(day, clock, tzinfo=now.tzinfo).replace(fold=fold)
+            if candidate.astimezone(UTC) > now_utc:
+                return candidate
     raise AssertionError("unreachable: a ready-by time comes within a week")
 
 
@@ -367,8 +381,8 @@ def build_timeline(now: datetime, known: list[PriceSlot], horizon: datetime,
     """Slots of a quarter (or a whole hour, with the mean of its quarters) from the current one until horizon.
     A quarter without a published price borrows the price at the same clock time on an earlier day, or the
     mean of the known prices. borrow=False leaves such slots out (a gap) instead."""
-    by_start = {slot.start: slot.price for slot in known}
-    forecast = {slot.start for slot in known if slot.estimated}
+    by_start = {slot.start.astimezone(UTC): slot.price for slot in known}
+    forecast = {slot.start.astimezone(UTC) for slot in known if slot.estimated}
     mean = sum(by_start.values()) / len(by_start) if by_start else 0.0
     end = max(horizon, max((slot.end for slot in known), default=horizon))
     step = timedelta(minutes=minutes)
@@ -417,13 +431,15 @@ def _split(timeline: list[TimelineSlot], cuts) -> list[TimelineSlot]:
 def fixed_window(now: datetime, start: time, end: time) -> tuple[datetime, datetime]:
     """The fixed charging window that contains now, otherwise the next one. end <= start wraps midnight."""
     today = now.date()
+    now_utc = now.astimezone(UTC)
     candidates = []
     for offset in (-1, 0, 1):
         day = today + timedelta(days=offset)
         begin = datetime.combine(day, start, tzinfo=now.tzinfo)
         finish_day = day + timedelta(days=1) if end <= start else day
-        candidates.append((begin, datetime.combine(finish_day, end, tzinfo=now.tzinfo)))
-    return next(window for window in candidates if window[1] > now)
+        finish = datetime.combine(finish_day, end, tzinfo=now.tzinfo)
+        candidates.append((begin, finish))
+    return next(window for window in candidates if window[1].astimezone(UTC) > now_utc)
 
 
 def _slot_kwh(slot: TimelineSlot, now: datetime, power_kw: float) -> float:
@@ -502,14 +518,15 @@ def build_schedule(data: ScheduleInput, now: datetime) -> Schedule:
         """Is the plan in several periods not clearly cheaper than the best single one? Both are compared with the
         energy that the car's waking at every period start costs added to them (a split pays it more often)."""
         if data.wake_h <= 0:
+            one_cost = _allocation_cost(window, need, kwh, data.price_factor)
             return (_allocation_cost(split.values(), need, kwh, data.price_factor)
-                    > _allocation_cost(window, need, kwh, data.price_factor) * (1 - SPLIT_MIN_SAVING))
+                    > one_cost - abs(one_cost) * SPLIT_MIN_SAVING)
         many = _top_up(split, pool, need, kwh, wake, data.price_factor, power_kw=data.power_kw)
         one = _top_up({slot.start: slot for slot in window}, pool, need, kwh, wake, data.price_factor,
                       power_kw=data.power_kw)
         many_cost = _cost_waking(many.values(), need, kwh, data.price_factor, wake(list(many.values())))
         one_cost = _cost_waking(one.values(), need, kwh, data.price_factor, wake(list(one.values())))
-        return many_cost > one_cost * (1 - SPLIT_MIN_SAVING)
+        return many_cost > one_cost - abs(one_cost) * SPLIT_MIN_SAVING
 
     need = 0.0
     shortfall = 0.0
@@ -562,10 +579,15 @@ def build_schedule(data: ScheduleInput, now: datetime) -> Schedule:
     # Slots taken for the minimum level are charged whatever the price; they never count as over the cap.
     for_minimum = set(chosen) if capped and data.min_soc is not None and data.soc < data.min_soc else set()
 
-    # A later deadline that asks for no more than an earlier one is already met by it.
+    # A later deadline that asks for no more than an earlier one is already met by it — except a firm trip
+    # constraint must not be dropped because of an earlier non-firm constraint that may be price-limited.
     constraints: list[Constraint] = []
     for constraint in sorted(data.constraints, key=lambda item: item.deadline):
-        if not constraints or constraint.target_soc > max(item.target_soc for item in constraints):
+        if constraint.firm:
+            earlier_firm = [item.target_soc for item in constraints if item.firm]
+            if not earlier_firm or constraint.target_soc > max(earlier_firm):
+                constraints.append(constraint)
+        elif not constraints or constraint.target_soc > max(item.target_soc for item in constraints):
             constraints.append(constraint)
 
     def finish_by(constraint: Constraint, target_kwh: float) -> datetime:

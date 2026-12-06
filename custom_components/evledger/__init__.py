@@ -11,6 +11,7 @@ from homeassistant.const import ATTR_ENTITY_ID
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.storage import Store
 
 from .const import (
     ATTR_ENDED_AT,
@@ -46,6 +47,8 @@ from .const import (
     LOCATION_HOME,
     PLATFORMS,
     SMART_PLATFORMS,
+    STORAGE_KEY_TEMPLATE,
+    STORAGE_VERSION,
     SERVICE_DELETE_CHARGE,
     SERVICE_DELETE_TRIP,
     SERVICE_LOG_PUBLIC_CHARGE,
@@ -73,18 +76,19 @@ from .tyres import KINDS as TYRE_KINDS
 _LOGGER = logging.getLogger(__name__)
 
 # Numbers from a service call: within these (a range also turns away NaN and infinity).
-_KWH = vol.All(vol.Coerce(float), vol.Range(min=0, max=1000))
+_KWH = vol.All(vol.Coerce(float), vol.Range(min=0, max=2000))
 _MONEY = vol.All(vol.Coerce(float), vol.Range(min=-100_000, max=100_000))
 _KM = vol.All(vol.Coerce(float), vol.Range(min=0, max=10_000_000))
+_SHORT_TEXT = vol.All(cv.string, vol.Length(max=500))
 
 LOG_PUBLIC_CHARGE_SCHEMA = vol.Schema(
     {
         vol.Required("entry_id"): cv.string,
         vol.Required(ATTR_KWH): _KWH,
         vol.Required(ATTR_PRICE): _MONEY,
-        vol.Optional(ATTR_LOCATION_NAME): cv.string,
+        vol.Optional(ATTR_LOCATION_NAME): _SHORT_TEXT,
         vol.Optional(ATTR_STARTED_AT): cv.datetime,
-        vol.Optional(ATTR_NOTE): cv.string,
+        vol.Optional(ATTR_NOTE): _SHORT_TEXT,
     }
 )
 
@@ -115,8 +119,8 @@ ADD_CHARGE_SCHEMA = vol.Schema(
         vol.Required(ATTR_STARTED_AT): cv.datetime,
         vol.Optional(ATTR_ENDED_AT): cv.datetime,
         vol.Optional(ATTR_LOCATION, default="home"): vol.In(["home", "public"]),
-        vol.Optional(ATTR_LOCATION_NAME): cv.string,
-        vol.Optional(ATTR_NOTE): cv.string,
+        vol.Optional(ATTR_LOCATION_NAME): _SHORT_TEXT,
+        vol.Optional(ATTR_NOTE): _SHORT_TEXT,
     }
 )
 
@@ -130,7 +134,7 @@ SET_READY_BY_ONCE_SCHEMA = CAR_SCHEMA.extend({
     vol.Optional("target"): vol.Any(None, vol.All(vol.Coerce(float), vol.Range(min=50, max=100))),
 })
 
-_TEXT = vol.Any(None, cv.string)
+_TEXT = vol.Any(None, _SHORT_TEXT)
 _OPT_MONEY = vol.Any(None, _MONEY)
 TYRE_FIELDS = {
     vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=40)),
@@ -261,7 +265,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         manufacturer="EV Ledger",
         model="Vehicle ledger",
     )
-    await hass.config_entries.async_forward_entry_setups(entry, coordinator.platforms)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, coordinator.platforms)
+    except Exception:
+        hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+        raise
     if coordinator.smart:
         coordinator.smart.async_start()
         entry.async_on_unload(coordinator.smart.async_stop)
@@ -282,8 +290,9 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """A removed car leaves no repair issues behind."""
+    """A removed car leaves no repair issues or stored history behind."""
     issues.async_remove(hass, entry)
+    await Store(hass, STORAGE_VERSION, STORAGE_KEY_TEMPLATE.format(entry_id=entry.entry_id)).async_remove()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -292,6 +301,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     platforms = getattr(coordinator, "platforms", PLATFORMS)
     unloaded = await hass.config_entries.async_unload_platforms(entry, platforms)
     if unloaded:
+        if coordinator is not None:
+            await coordinator.store.async_flush()
         hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
         if not hass.data.get(DOMAIN):
             for service in (

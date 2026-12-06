@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from datetime import time
@@ -78,7 +79,7 @@ def plan_saving(now: Any, schedule: Any) -> float:
     """What the plan saves against charging right away, for the same energy (Claude AI, 2026-12-05): a plan that
     charges less (a short window, waiting with the rest, a price cap) was shown as a saving although it was dearer
     per kWh."""
-    if not (now and now.cost and now.energy_kwh and schedule.cost is not None and schedule.energy_kwh):
+    if not (now and now.cost is not None and now.energy_kwh and schedule.cost is not None and schedule.energy_kwh):
         return 0.0
     return now.cost / now.energy_kwh * schedule.energy_kwh - schedule.cost
 
@@ -136,10 +137,16 @@ class PhoneNotifier:
                 planner.async_answer(planner.mode)  # the plan that waits for the answer, e.g. the default plan
             elif answer in ("CAP_OK", "CAP_STOP"):
                 planner.async_set_cap_override(answer == "CAP_OK")
+                self.entry.async_create_background_task(
+                    self.hass, self.async_clear(f"{self.tag}_cap"), "evledger_clear_cap")
             elif answer in ("WAIT", "FULL"):
                 planner.async_set_limit_wait(answer == "WAIT")
+                self.entry.async_create_background_task(
+                    self.hass, self.async_clear(f"{self.tag}_price"), "evledger_clear_price")
             elif answer in ("PRE_ON", "PRE_SKIP"):
                 planner.routines.answer_precondition(answer == "PRE_ON")
+                self.entry.async_create_background_task(
+                    self.hass, self.async_clear(f"{self.tag}_precondition"), "evledger_clear_pre")
             elif answer.startswith("PUBOP_"):
                 charge_id, _, index = answer.removeprefix("PUBOP_").rpartition("_")
                 if index.isdigit():
@@ -426,12 +433,13 @@ class PhoneNotifier:
                 ],
             },
         }
-        for service in self.recipients():
-            await self._call(service, data)
+        if recipients := self.recipients():
+            await asyncio.gather(*(self._call(service, data) for service in recipients))
 
-    async def async_clear(self) -> None:
-        for service in self.targets:
-            await self._call(service, {"message": "clear_notification", "data": {"tag": self.tag}})
+    async def async_clear(self, tag: str | None = None) -> None:
+        if self.targets:
+            payload = {"message": "clear_notification", "data": {"tag": tag or self.tag}}
+            await asyncio.gather(*(self._call(service, payload) for service in self.targets))
 
     async def _call(self, service: str, data: dict) -> None:
         try:

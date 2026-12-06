@@ -110,6 +110,17 @@ TESLA_MODEL_SPECS: dict[str, TeslaModelSpec] = {
         "battery_kwh": 100.0,
         "wltp_wh_per_km": 216,
     },
+    # --- Mercedes-Benz EQA ---
+    "eqa_250": {
+        "label": "Mercedes-Benz EQA 250 / 300 4MATIC / 350 4MATIC (2021-2023)",
+        "battery_kwh": 66.5,
+        "wltp_wh_per_km": 175,
+    },
+    "eqa_250_plus": {
+        "label": "Mercedes-Benz EQA 250+ / 350 4MATIC (2023+)",
+        "battery_kwh": 70.5,
+        "wltp_wh_per_km": 165,
+    },
 }
 
 CUSTOM_MODEL_KEY = "custom"

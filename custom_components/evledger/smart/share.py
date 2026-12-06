@@ -6,6 +6,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+
+from .const import CAR_REPORT_GRACE_SECONDS
 
 if TYPE_CHECKING:
     from .planner import ChargePlanner
@@ -40,9 +43,16 @@ class ChargerShare:
         if plugged:
             return max(plugged, key=lambda item: item[0])[1]
         # A car's plug sensor follows only when the car is awake: right after plugging in it may still say unplugged.
+        # Once the grace period has passed with an explicit unplugged reading, treat it as another/guest car.
         home = [planner for planner in self.planners if planner.car_home() is True]
         if len(home) == 1:
-            return home[0]
+            candidate = home[0]
+            plug_state, _ = candidate.car_plug_state()
+            since = getattr(candidate, "connected_since", None)
+            if plug_state is False and since is not None:
+                if (dt_util.utcnow() - since).total_seconds() >= CAR_REPORT_GRACE_SECONDS:
+                    return None
+            return candidate
         return None
 
     def check(self) -> None:
@@ -62,7 +72,7 @@ def join(hass: HomeAssistant, planner: ChargePlanner) -> ChargerShare | None:
     """Put the planner with the other cars on its charger."""
     if planner.backend is None:
         return None
-    key = frozenset(planner.backend.entities)
+    key = planner.backend.charger_key
     share = hass.data.setdefault(SHARES_KEY, {}).setdefault(key, ChargerShare(hass))
     if planner not in share.planners:
         share.planners.append(planner)

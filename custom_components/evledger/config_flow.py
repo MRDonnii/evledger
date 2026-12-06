@@ -323,7 +323,6 @@ def _options_schema(defaults: dict[str, Any]) -> vol.Schema:
             # Names and operators of public charging stations (Claude AI, 2026-10-27): a free key of the user's own
             vol.Optional(
                 CONF_OCM_API_KEY,
-                description={"suggested_value": defaults.get(CONF_OCM_API_KEY)},
             ): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
             # The operators' own stations and prices (AFIR): Monta's (EWII, Norlys …) and Eco-Movement's (Clever …)
             vol.Optional(
@@ -332,11 +331,9 @@ def _options_schema(defaults: dict[str, Any]) -> vol.Schema:
             ): selector.TextSelector(),
             vol.Optional(
                 CONF_MONTA_CLIENT_SECRET,
-                description={"suggested_value": defaults.get(CONF_MONTA_CLIENT_SECRET)},
             ): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
             vol.Optional(
                 CONF_ECO_MOVEMENT_TOKEN,
-                description={"suggested_value": defaults.get(CONF_ECO_MOVEMENT_TOKEN)},
             ): selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
             vol.Optional(
                 CONF_TESLA_MODEL_KEY,
@@ -563,11 +560,19 @@ class EvLedgerOptionsFlow(OptionsFlow):
                 self._data.pop(CONF_SPOT_PRICE_ENTITY, None)
 
             self._data[CONF_CHARGER_PROVIDERS] = providers
-            for key in (CONF_OCM_API_KEY, CONF_MONTA_CLIENT_ID, CONF_MONTA_CLIENT_SECRET, CONF_ECO_MOVEMENT_TOKEN):
-                if not (user_input.get(key) or "").strip():
+            # Keep existing secrets when left blank so password fields are never sent back in cleartext;
+            # clearing Monta Client ID also removes the paired Monta Client Secret.
+            if not (user_input.get(CONF_MONTA_CLIENT_ID) or "").strip():
+                self._data.pop(CONF_MONTA_CLIENT_ID, None)
+                self._data.pop(CONF_MONTA_CLIENT_SECRET, None)
+            else:
+                self._data[CONF_MONTA_CLIENT_ID] = user_input[CONF_MONTA_CLIENT_ID].strip()
+            for key in (CONF_OCM_API_KEY, CONF_MONTA_CLIENT_SECRET, CONF_ECO_MOVEMENT_TOKEN):
+                entered = (user_input.get(key) or "").strip()
+                if entered == "-":
                     self._data.pop(key, None)
-                else:
-                    self._data[key] = user_input[key].strip()
+                elif entered:
+                    self._data[key] = entered
             _process_efficiency(self._data, user_input)
             return await self.async_step_smart_charge()
 

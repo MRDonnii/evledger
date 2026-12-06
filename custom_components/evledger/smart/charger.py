@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
@@ -25,6 +26,19 @@ ZAPTEC_SWITCH_SUFFIX = "_charger_operation_mode"
 ZAPTEC_AUTHORIZE_SUFFIX = "_authorize_charge"
 
 
+def says_plugged(raw: str | None) -> bool | None:
+    """Interpret a car's plug sensor state: binary sensors (on/off), text sensors (connected/disconnected),
+    and MercedesME 2020's numeric AC coupler status ('0'/'1' = plugged, '2'/'3'/'4' = unplugged)."""
+    if raw is None or raw in (STATE_UNAVAILABLE, STATE_UNKNOWN, ""):
+        return None
+    val = str(raw).strip().lower()
+    if val in (STATE_ON, "true", "connected", "plugged", "plugged_in", "0", "1"):
+        return True
+    if val in (STATE_OFF, "false", "disconnected", "unplugged", "2", "3", "4"):
+        return False
+    return None
+
+
 class ChargerBackend:
     """Base class. entities lists everything whose state changes should trigger a new decision."""
 
@@ -32,6 +46,12 @@ class ChargerBackend:
 
     def __init__(self, hass: HomeAssistant) -> None:
         self.hass = hass
+        self._lock = asyncio.Lock()
+
+    @property
+    def charger_key(self) -> frozenset[str]:
+        """Stable key identifying the physical charger (excluding per-car plug sensors)."""
+        return frozenset(self.entities)
 
     def state(self) -> ChargerState:
         raise NotImplementedError
@@ -62,12 +82,13 @@ class ZaptecBackend(ChargerBackend):
         return ZAPTEC_STATES.get(state.state, ChargerState.UNKNOWN) if state else ChargerState.UNKNOWN
 
     async def async_command(self, action: Action, state: ChargerState) -> None:
-        if action == Action.STOP:
-            await self._call("switch", "turn_off", self.switch)
-        elif state == ChargerState.READY and self.authorize:
-            await self._call("button", "press", self.authorize)
-        else:
-            await self._call("switch", "turn_on", self.switch)
+        async with self._lock:
+            if action == Action.STOP:
+                await self._call("switch", "turn_off", self.switch)
+            elif state == ChargerState.READY and self.authorize:
+                await self._call("button", "press", self.authorize)
+            else:
+                await self._call("switch", "turn_on", self.switch)
 
 
 class SwitchBackend(ChargerBackend):
@@ -78,16 +99,24 @@ class SwitchBackend(ChargerBackend):
         self.switch, self.plugged = switch, plugged
         self.entities = [switch] + ([plugged] if plugged else [])
 
+    @property
+    def charger_key(self) -> frozenset[str]:
+        return frozenset([self.switch])
+
     def state(self) -> ChargerState:
         switch = self.hass.states.get(self.switch)
         if switch is None or switch.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return ChargerState.UNKNOWN
-        if self.plugged and (plug := self.hass.states.get(self.plugged)) and plug.state == STATE_OFF:
-            return ChargerState.DISCONNECTED
+        if self.plugged:
+            plug = self.hass.states.get(self.plugged)
+            plugged = says_plugged(plug.state) if plug is not None else None
+            if plugged is False:
+                return ChargerState.DISCONNECTED
         return ChargerState.CHARGING if switch.state == STATE_ON else ChargerState.PAUSED
 
     async def async_command(self, action: Action, state: ChargerState) -> None:
-        await self._call("switch", "turn_off" if action == Action.STOP else "turn_on", self.switch)
+        async with self._lock:
+            await self._call("switch", "turn_off" if action == Action.STOP else "turn_on", self.switch)
 
 
 def zaptec_siblings(hass: HomeAssistant, mode_entity: str) -> tuple[str | None, str | None]:
@@ -98,6 +127,8 @@ def zaptec_siblings(hass: HomeAssistant, mode_entity: str) -> tuple[str | None, 
         return None, None
     switch = authorize = None
     for sibling in er.async_entries_for_device(registry, entry.device_id):
+        if sibling.disabled_by:
+            continue
         if sibling.domain == "switch" and sibling.unique_id.endswith(ZAPTEC_SWITCH_SUFFIX):
             switch = sibling.entity_id
         elif sibling.domain == "button" and sibling.unique_id.endswith(ZAPTEC_AUTHORIZE_SUFFIX):

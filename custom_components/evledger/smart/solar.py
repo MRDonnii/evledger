@@ -145,10 +145,19 @@ class SolarRegulator:
         wanted = current_for(watts, phases, min_current, max_current)
         if wanted == self.amps:
             return None
+        # Deadband on 1 A step-up to prevent oscillating every minute around an amp boundary;
+        # step-downs happen immediately when surplus drops.
+        if self.amps is not None and wanted == self.amps + 1:
+            if watts < wanted * VOLTAGE * max(phases, 1) + 100.0:
+                return None
         if self.amps_at is not None and now - self.amps_at < self.change_every:
             return None
         self.amps, self.amps_at = wanted, now
         return wanted
+
+    def rollback_amps(self, previous_amps: int | None, previous_at: datetime | None) -> None:
+        """Restore previous regulator state when a charger current command fails, so it will be retried."""
+        self.amps, self.amps_at = previous_amps, previous_at
 
     def restore_change(self, now: datetime, max_current: float) -> int | None:
         """Back to the maximum after solar charging (a grid period or another plan must charge at full power)."""

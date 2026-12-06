@@ -77,6 +77,7 @@ LEDGER_CHEMISTRY = {
     "modely_2020_rwd": "lfp", "modely_2020_lr_awd": "nmc", "modely_2020_performance": "nmc",
     "modely_2025_rwd": "lfp", "modely_2025_lr_awd": "nmc",
     "models_2021": "nmc", "models_2021_plaid": "nmc", "modelx_2021": "nmc", "modelx_2021_plaid": "nmc",
+    "eqa_250": "nmc", "eqa_250_plus": "nmc",
 }
 
 

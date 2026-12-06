@@ -1,16 +1,18 @@
 """Persistent storage for EV Ledger trip and charge records."""
 from __future__ import annotations
 
+import logging
 import uuid
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import STORAGE_KEY_TEMPLATE, STORAGE_VERSION
-
-METER_SAVE_DELAY = 30
 from .models import ChargeSession, Trip
 from .tyres import TyreChange, TyreSet
+
+_LOGGER = logging.getLogger(__name__)
+METER_SAVE_DELAY = 30
 
 
 class EvLedgerStore:
@@ -34,14 +36,19 @@ class EvLedgerStore:
     async def async_load(self) -> None:
         data = await self._store.async_load()
         if data:
-            self._trips = {t["id"]: Trip.from_dict(t) for t in data.get("trips", [])}
-            self._charges = {c["id"]: ChargeSession.from_dict(c) for c in data.get("charges", [])}
+            self._trips = _load_items(data.get("trips", []), Trip.from_dict, "trip")
+            self._charges = _load_items(data.get("charges", []), ChargeSession.from_dict, "charge")
             self._meter = data.get("meter") or {}
             tyres = data.get("tyres") or {}
-            self._tyre_sets = {t["id"]: TyreSet.from_dict(t) for t in tyres.get("sets", [])}
-            self._tyre_changes = {c["id"]: TyreChange.from_dict(c) for c in tyres.get("changes", [])}
+            self._tyre_sets = _load_items(tyres.get("sets", []), TyreSet.from_dict, "tyre set")
+            self._tyre_changes = _load_items(tyres.get("changes", []), TyreChange.from_dict, "tyre change")
             self.tyre_notified = tyres.get("notified")
             self.settings = dict(data.get("settings") or {})
+
+    async def async_flush(self) -> None:
+        """Persist any delayed save (e.g. live meter updates) immediately before unload/reload."""
+        if self._meter or self._trips or self._charges or self._tyre_sets or self._tyre_changes or self.settings:
+            await self._async_save()
 
     def _data(self) -> dict:
         return {
@@ -88,6 +95,14 @@ class EvLedgerStore:
     @property
     def charges(self) -> list[ChargeSession]:
         return sorted(self._charges.values(), key=lambda c: c.started_at, reverse=True)
+
+    @property
+    def trip_count(self) -> int:
+        return len(self._trips)
+
+    @property
+    def charge_count(self) -> int:
+        return len(self._charges)
 
     def get_open_trip(self) -> Trip | None:
         for trip in self._trips.values():
@@ -182,3 +197,15 @@ class EvLedgerStore:
     @staticmethod
     def new_id() -> str:
         return uuid.uuid4().hex[:12]
+
+
+def _load_items(raw: list, loader, kind: str) -> dict:
+    """Parse stored records one by one so a single corrupt item does not break startup."""
+    items: dict = {}
+    for idx, row in enumerate(raw if isinstance(raw, list) else []):
+        try:
+            item_id = row["id"]
+            items[item_id] = loader(row)
+        except (KeyError, TypeError, ValueError) as err:
+            _LOGGER.warning("Skipping corrupt %s record at index %s: %s", kind, idx, err)
+    return items

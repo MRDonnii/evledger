@@ -46,6 +46,7 @@ class CarSources:
         self.configured = configured
         self._others: dict[str, list[str]] = {}
         self._devices: list[str] = []
+        self._platforms: set[str] = set(TESLA_INTEGRATIONS)
         self._found_at: datetime | None = None
 
     def _find(self, hass: HomeAssistant) -> None:
@@ -62,9 +63,13 @@ class CarSources:
             self._others, self._devices = {}, []
             return
         same_car = same_car_devices(devices, car)
+        allowed = set(TESLA_INTEGRATIONS)
+        if anchor is not None and anchor.platform:
+            allowed.add(anchor.platform)
+        self._platforms = allowed
         # Only the car integrations' devices (EV Ledger's own device has the car's name too)
         self._devices = [device_id for device_id in same_car
-                         if any(entry.platform in TESLA_INTEGRATIONS
+                         if any(entry.platform in allowed
                                 for entry in er.async_entries_for_device(registry, device_id))]
         others: dict[str, list[str]] = {role: [] for role in FRESHEST_ROLES}
         for device_id in self._devices:
@@ -74,7 +79,7 @@ class CarSources:
             for role in FRESHEST_ROLES:
                 entity_id = resolved.get(role)
                 entry = registry.async_get(entity_id) if entity_id else None
-                if entry is not None and entry.platform in TESLA_INTEGRATIONS and entity_id not in others[role]:
+                if entry is not None and entry.platform in allowed and entity_id not in others[role]:
                     others[role].append(entity_id)
         self._others = others
 
@@ -100,7 +105,7 @@ class CarSources:
         best: tuple[datetime, str] | None = None
         for device_id in self._devices:
             for entry in er.async_entries_for_device(registry, device_id):
-                if entry.platform not in TESLA_INTEGRATIONS or entry.disabled_by or not match(entry):
+                if entry.platform not in self._platforms or entry.disabled_by or not match(entry):
                     continue
                 state = hass.states.get(entry.entity_id)
                 if state is None or state.state in NO_DATA:

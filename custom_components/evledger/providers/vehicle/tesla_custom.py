@@ -26,6 +26,38 @@ def _float_state(hass: HomeAssistant, entity_id: str | None) -> float | None:
     return finite(state.state)
 
 
+def _odometer_km(hass: HomeAssistant, entity_id: str | None) -> float | None:
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    if state is None or state.state in ("unknown", "unavailable", ""):
+        return None
+    value = finite(state.state)
+    if value is None:
+        return None
+    unit = str(state.attributes.get("unit_of_measurement") or "").strip().lower()
+    if unit in ("mi", "mile", "miles"):
+        return value * 1.609344
+    if unit == "m":
+        return value / 1000.0
+    return value
+
+
+def _temp_c(hass: HomeAssistant, entity_id: str | None) -> float | None:
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    if state is None or state.state in ("unknown", "unavailable", ""):
+        return None
+    value = finite(state.state)
+    if value is None:
+        return None
+    unit = str(state.attributes.get("unit_of_measurement") or "").strip().upper()
+    if unit in ("°F", "F"):
+        return (value - 32.0) * 5.0 / 9.0
+    return value
+
+
 def _bool_state(
     hass: HomeAssistant, entity_id: str | None, true_states: tuple[str, ...]
 ) -> bool | None:
@@ -34,7 +66,7 @@ def _bool_state(
     state = hass.states.get(entity_id)
     if state is None or state.state in ("unknown", "unavailable", ""):
         return None
-    return state.state in true_states
+    return state.state.lower() in true_states
 
 
 class TeslaCustomVehicleProvider(VehicleProvider):
@@ -67,8 +99,8 @@ class TeslaCustomVehicleProvider(VehicleProvider):
     def get_snapshot(self, hass: HomeAssistant) -> VehicleSnapshot | None:
         fresh = self.sources.freshest
         battery_pct = _float_state(hass, fresh(hass, CONF_BATTERY_ENTITY, lambda st: finite(st.state) is not None))
-        odometer_km = _float_state(hass, self._odometer_entity)
-        outside_temp_c = _float_state(hass, fresh(hass, CONF_OUTSIDE_TEMP_ENTITY))
+        odometer_km = _odometer_km(hass, self._odometer_entity)
+        outside_temp_c = _temp_c(hass, fresh(hass, CONF_OUTSIDE_TEMP_ENTITY))
 
         latitude: float | None = None
         longitude: float | None = None
@@ -84,7 +116,9 @@ class TeslaCustomVehicleProvider(VehicleProvider):
 
         # A binary sensor (Tesla Custom) or a charging-state sensor (Tesla Fleet, Teslemetry: "charging").
         is_charging = _bool_state(hass, fresh(hass, CONF_CHARGING_BINARY_ENTITY), ("on", "charging"))
-        is_locked = _bool_state(hass, fresh(hass, CONF_LOCKED_ENTITY), ("locked", "on"))
+        lock_entity = fresh(hass, CONF_LOCKED_ENTITY)
+        lock_true = ("off",) if lock_entity and lock_entity.startswith("binary_sensor.") else ("locked", "on")
+        is_locked = _bool_state(hass, lock_entity, lock_true)
 
         if battery_pct is None and odometer_km is None and latitude is None:
             # Nothing usable this cycle (e.g. car asleep and entities unavailable).

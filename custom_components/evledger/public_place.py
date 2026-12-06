@@ -229,7 +229,13 @@ class OpenChargeMap:
                           "usage_cost": (station.get("UsageCost") or None), "kind": "ocm",
                           "id": f"ocm{station.get('ID')}"})
         found.sort(key=lambda item: item["distance_m"])
-        self._cache[spot] = (dt_util.utcnow(), found)
+        now = dt_util.utcnow()
+        expired = [k for k, (ts, _) in self._cache.items() if now - ts >= OCM_CACHE]
+        for k in expired:
+            self._cache.pop(k, None)
+        while len(self._cache) >= 200:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[spot] = (now, found)
         return found
 
     async def station(self, key: str, lat: float, lon: float) -> tuple[str | None, str | None]:

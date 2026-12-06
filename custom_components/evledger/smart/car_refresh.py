@@ -65,10 +65,13 @@ class CarRefresh:
             car = devices.async_get(battery.device_id) if battery is not None and battery.device_id else None
             found: list[str] = []
             if car is not None:
+                platforms = set(CAR_PLATFORMS)
+                if battery is not None and battery.platform:
+                    platforms.add(battery.platform)
                 same_car = same_car_devices(devices, car)
                 found = [entry.entity_id for device_id in same_car
                          for entry in er.async_entries_for_device(registry, device_id)
-                         if entry.platform in CAR_PLATFORMS and entry.domain in DOMAINS and not entry.disabled_by]
+                         if entry.platform in platforms and entry.domain in DOMAINS and not entry.disabled_by]
             self._ids = found
         return self._ids
 

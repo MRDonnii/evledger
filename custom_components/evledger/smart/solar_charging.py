@@ -31,13 +31,14 @@ from .const import (
     STARTUP_GRACE_SECONDS,
 )
 from .control import ChargerState
-from .plan import MODE_SMART, MODE_SOLAR, SOLAR_MODES, Constraint, Schedule, finite
+from .plan import MODE_MANUAL, MODE_NOW, MODE_SMART, MODE_SOLAR, SOLAR_MODES, Constraint, Schedule, finite
 from .solar import (
     CURRENT_EVERY,
     DEFAULT_MAX_CURRENT,
     DEFAULT_PHASES,
     DEFAULT_SOLAR_PRICE,
     MIN_CURRENT,
+    REASON_BATTERY_DISCHARGING,
     REASON_CHARGING,
     REASON_GREEN,
     REASON_GRID_BLOCK,
@@ -50,6 +51,7 @@ from .solar import (
     SolarPeriod,
     SolarPlan,
     SolarRegulator,
+    Surplus,
     from_sun,
     green_option,
     min_watts,
@@ -90,6 +92,7 @@ class SolarCharging:
         self._green_at: datetime | None = None
         # After a restart the current we lowered is not known: checked once against the highest current.
         self._current_checked = False
+        self._solar_used = False
 
     # -- settings --------------------------------------------------------------------------------
 
@@ -155,12 +158,13 @@ class SolarCharging:
     # -- reading and regulating --------------------------------------------------------------------
 
     def _charger_w(self) -> float:
-        watts = self._watts(CONF_SOLAR_CHARGER_POWER)
-        if watts is not None:
-            return max(watts, 0.0)
+        if self.options.get(CONF_SOLAR_CHARGER_POWER):
+            watts = self._watts(CONF_SOLAR_CHARGER_POWER)
+            # Fail-safe: if a configured charger power sensor is unavailable, do not invent phantom surplus.
+            return max(watts, 0.0) if watts is not None else 0.0
         if self.planner.charger_state != ChargerState.CHARGING:
             return 0.0
-        # No power sensor: what the current set (or the maximum) gives on the phases.
+        # No power sensor configured: what the current set (or the maximum) gives on the phases.
         return (self.regulator.amps or self.max_current) * VOLTAGE * self.phases
 
     def tick(self, now: datetime) -> bool:
@@ -169,9 +173,14 @@ class SolarCharging:
             self.reason = REASON_NO_GRID_SENSOR if self.planner.mode in SOLAR_MODES else None
             return False
         grid = self._watts(CONF_SOLAR_GRID, CONF_SOLAR_GRID_INVERT)
+        battery_configured = bool(self.options.get(CONF_SOLAR_BATTERY_POWER))
         battery = self._watts(CONF_SOLAR_BATTERY_POWER, CONF_SOLAR_BATTERY_INVERT)
         charger = self._charger_w()
-        found = surplus(grid, charger, battery)
+        if battery_configured and battery is None:
+            # Fail-safe: do not drain the home battery when its power sensor is unavailable.
+            found = Surplus(0.0, REASON_BATTERY_DISCHARGING)
+        else:
+            found = surplus(grid, charger, battery)
         self.surplus_w = round(found.watts) if grid is not None else None
         self.to_car_w = round(from_sun(grid, charger, battery)) if grid is not None else None
         self.pv_w = self._watts(CONF_SOLAR_PV)
@@ -198,11 +207,27 @@ class SolarCharging:
             self.reason = REASON_NO_GRID_SENSOR
             return False
         soc = self.planner._battery_soc()
-        if soc is not None and soc >= self.planner.target - 0.5:
+        target = self.planner.target
+        # Respect NMC battery-sparing ceiling before the final top-up window before departure.
+        if self.planner.top_up_active:
+            top_up_soc = float(self.planner.settings.get("top_up_soc") or target)
+            window_h = float(self.planner.settings.get("top_up_window") or 0)
+            deadline = self.planner.deadline
+            if deadline is None or (deadline - now).total_seconds() > window_h * 3600:
+                target = min(target, top_up_soc)
+        if soc is not None and soc >= target - 0.5:
             self.reason = REASON_TARGET
             return False
         if self.green:
             self.reason = REASON_GREEN
+            select = self.options.get(CONF_SOLAR_GREEN_SELECT)
+            wanted = self.options.get(CONF_SOLAR_GREEN_OPTION)
+            state = self.hass.states.get(select) if select else None
+            if (state is None or state.state != wanted) and self._green_set != wanted:
+                # Try switching into solar mode first; if rate-limited or failed, do not start grid charging.
+                self._apply_green(now)
+                if self._green_set != wanted:
+                    return False
             return True  # the charger starts and stops on the surplus itself
         self.reason = self._raw_reason or REASON_WAITING
         return self.regulator.on
@@ -237,6 +262,8 @@ class SolarCharging:
         if not self.configured or (planner._started_at and (dt_util.utcnow() - planner._started_at).total_seconds()
                                    < STARTUP_GRACE_SECONDS):
             return
+        if planner.mode == MODE_MANUAL or (not planner.car_present and (planner.mode != MODE_NOW or planner.shared)):
+            return
         if self.green:
             self._apply_green(now)
             return
@@ -245,21 +272,29 @@ class SolarCharging:
             return
         regulating = (self.active and not self._grid_block() and planner.charge_desired
                       and planner.charger_state in (ChargerState.CHARGING, ChargerState.READY, ChargerState.PAUSED))
+        prev_amps, prev_at = self.regulator.amps, self.regulator.amps_at
         if regulating:
+            self._solar_used = True
             amps = self.regulator.current_change(self.surplus_w or 0.0, now, self.phases, self.min_current,
                                                  self.max_current)
         else:
             amps = self.regulator.restore_change(now, self.max_current)
             if amps is None and not self._current_checked:
-                self._current_checked = True
                 state = self.hass.states.get(entity_id)
                 value = finite(state.state) if state else None
-                if value is not None and value < self.max_current - 0.5:
-                    amps = int(self.max_current)  # still lowered from solar charging before the restart
+                if value is not None:
+                    self._current_checked = True
+                    if value < self.max_current - 0.5:
+                        amps = int(self.max_current)  # still lowered from solar charging before the restart
         if amps is not None:
             _LOGGER.debug("%s: charging current %s A (solar %s)", planner.entry.title, amps, regulating)
             planner.entry.async_create_task(
-                self.hass, self._call("number", "set_value", entity_id, {"value": amps}), "evledger_solar_current")
+                self.hass, self._call_current(entity_id, amps, prev_amps, prev_at), "evledger_solar_current")
+
+    async def _call_current(self, entity_id: str, amps: int, prev_amps: int | None, prev_at: datetime | None) -> None:
+        if not await self._call("number", "set_value", entity_id, {"value": amps}):
+            self.regulator.rollback_amps(prev_amps, prev_at)
+            self._current_checked = False
 
     def _apply_green(self, now: datetime) -> None:
         options = self.options
@@ -276,18 +311,25 @@ class SolarCharging:
             return
         if self._green_at is not None and now - self._green_at < CURRENT_EVERY:
             return
+        prev_set, prev_at = self._green_set, self._green_at
         self._green_set, self._green_at = (wanted if solar else options[CONF_SOLAR_NORMAL_OPTION]), now
         _LOGGER.debug("%s: charger mode %s", self.planner.entry.title, wanted)
         self.planner.entry.async_create_task(
-            self.hass, self._call("select", "select_option", select, {"option": wanted}), "evledger_solar_green")
+            self.hass, self._call_green(select, wanted, prev_set, prev_at), "evledger_solar_green")
 
-    async def _call(self, domain: str, service: str, entity_id: str, data: dict) -> None:
+    async def _call_green(self, select: str, wanted: str, prev_set: str | None, prev_at: datetime | None) -> None:
+        if not await self._call("select", "select_option", select, {"option": wanted}):
+            self._green_set, self._green_at = prev_set, prev_at
+
+    async def _call(self, domain: str, service: str, entity_id: str, data: dict) -> bool:
         try:
             await self.hass.services.async_call(domain, service, {"entity_id": entity_id, **data}, blocking=True)
+            return True
         except HomeAssistantError as err:
             _LOGGER.warning("%s.%s on %s failed: %s", domain, service, entity_id, err)
         except Exception:  # noqa: BLE001 – a charger cloud error of any kind: logged, tried again on the next tick
             _LOGGER.warning("%s.%s on %s failed", domain, service, entity_id, exc_info=True)
+        return False
 
     # -- planning ------------------------------------------------------------------------------------
 

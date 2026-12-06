@@ -667,6 +667,9 @@ class ChargePlanner:
         if mode not in DEFAULT_MODES or (mode in SOLAR_MODES and not self.solar.configured):
             return
         previous, self.default_mode = self.default_mode, mode
+        if mode == self.manual_hold:
+            self.manual_hold = None
+            self.hold_previous = None
         if not restore and mode != previous and self.mode == previous:
             self.async_set_mode(mode)
         else:
@@ -899,7 +902,10 @@ class ChargePlanner:
         state = self.hass.states.get(self.battery_entity)
         if state is None:
             return None, None
-        return finite(state.state), getattr(state, "last_reported", None) or state.last_updated
+        val = finite(state.state)
+        if val is not None and not (0.0 <= val <= 100.0):
+            val = None
+        return val, getattr(state, "last_reported", None) or state.last_updated
 
     def _battery_soc(self) -> float | None:
         """The battery level the plan uses: the car's reading, or the estimate moved forward from it while charging."""
@@ -1005,16 +1011,26 @@ class ChargePlanner:
         return self.car_plug_state()[0] is not False
 
     def _limit_entity(self) -> str | None:
-        """The car's charge limit entity on the battery sensor's device, found once (again after a plug-in)."""
+        """The car's charge limit entity on the car's device(s), found once (again after a plug-in)."""
         if self._limit_id is None:
             self._limit_id = ""
             registry = er.async_get(self.hass)
+            devices = dr.async_get(self.hass)
             battery = registry.async_get(self.battery_entity)
             if battery is not None and battery.device_id is not None:
-                for other in er.async_entries_for_device(registry, battery.device_id):
-                    if (other.domain == "number" and not other.disabled_by
-                            and other.unique_id.endswith(CHARGE_LIMIT_SUFFIXES)):
-                        self._limit_id = other.entity_id
+                car = devices.async_get(battery.device_id)
+                device_ids = [battery.device_id]
+                if car is not None:
+                    for dev_id in same_car_devices(devices, car):
+                        if dev_id not in device_ids:
+                            device_ids.append(dev_id)
+                for dev_id in device_ids:
+                    for other in er.async_entries_for_device(registry, dev_id):
+                        if (other.domain == "number" and not other.disabled_by
+                                and other.unique_id.endswith(CHARGE_LIMIT_SUFFIXES)):
+                            self._limit_id = other.entity_id
+                            break
+                    if self._limit_id:
                         break
         return self._limit_id or None
 
@@ -1075,7 +1091,11 @@ class ChargePlanner:
         if not (entity_id := self._limit_entity()) or (state := self.hass.states.get(entity_id)) is None:
             return None
         value = finite(state.state)
-        return value if value is not None and 50 <= value <= 100 else None
+        low = finite(state.attributes.get("min"))
+        high = finite(state.attributes.get("max"))
+        low = low if low is not None and 0 <= low <= 100 else 0.0
+        high = high if high is not None and low <= high <= 100 else 100.0
+        return value if value is not None and low <= value <= high else None
 
     def _full_entities(self) -> list[str]:
         """The car's own "full at" time sensors on this car only (the battery sensor's device or a device with the
@@ -1211,7 +1231,7 @@ class ChargePlanner:
                     and self.charger_state in CONNECTED and self.mode != MODE_MANUAL and event is None):
                 self._queue_plug_message()  # the car reported its plug after the charger did
             if self.shared:
-                if self.charger_state == ChargerState.DISCONNECTED:
+                if self.unplugged(now):
                     self.share.unplugged()
                 elif self.car_present and not was_present and self.charger_state in CONNECTED and event is None:
                     # Told which car is on the charger after it was plugged in: this one, with its own plan.
@@ -1397,7 +1417,6 @@ class ChargePlanner:
         self._optional("plug-in reminder", lambda: self.routines.plug_soon(now))
         self._optional("cheap power message", lambda: self.routines.low_price(now))
         self._control(now)
-        self._optional("solar current", lambda: self.solar.apply(now))
         self._optional("warnings", lambda: self._warn(now))
         self._optional("charger offline check", lambda: self.routines.check_offline(now))
         self._optional("charger stop check", lambda: self.routines.check_stop(now))
@@ -1431,6 +1450,7 @@ class ChargePlanner:
         if event == ChargerEvent.UNPLUGGED:
             self._hold_until = None
             self.solar.regulator.reset()
+            self.solar._solar_used = False
         elif event == ChargerEvent.PLUGGED and new_plug:
             self._alerted.clear()
             self.warned.clear()
@@ -1519,7 +1539,7 @@ class ChargePlanner:
         reason = None
         if not self.flags["heat_hold"]:
             reason = "off"
-        elif self.mode in (MODE_OFF, MODE_MANUAL):
+        elif self.mode in (MODE_OFF, MODE_MANUAL, MODE_SOLAR):
             reason = "paused"
         elif not (self.charger_state in CONNECTED and self.car_present):
             reason = "not_plugged_in"
@@ -1529,7 +1549,8 @@ class ChargePlanner:
             reason = "just_arrived"
         else:
             soc = self._battery_soc()
-            price = self.price_now(now)
+            raw_price = self.price_now(now)
+            price = raw_price * self.settings["price_factor"] if raw_price is not None else None
             if soc is None:
                 reason = "no_battery_level"
             elif price is None:
@@ -1597,6 +1618,7 @@ class ChargePlanner:
         self.solar.reason = None
         desired = self.charge_desired = self.desired(now)
         self.solar.update_reason()
+        self._optional("solar current", lambda: self.solar.apply(now))
         if self.backend is None:
             self.status = STATUS_PLAN_ONLY
             return
@@ -1607,7 +1629,7 @@ class ChargePlanner:
         if self.mode == MODE_MANUAL or (not self.car_present and (self.mode != MODE_NOW or self.shared)):
             return
         missing = ((self._battery_soc() is None and self.last_soc is None)
-                   or (not self.slot_count and not self._restored_ahead(now)))
+                   or (self.mode != MODE_SOLAR and not self.slot_count and not self._restored_ahead(now)))
         if self.mode != MODE_NOW and missing and not self._inputs_waited(now):
             # Right after a start the car or the price sensor may not be loaded yet and nothing is known
             # from before: leave the charger as it is for a while instead of acting on a plan without them.
@@ -1727,8 +1749,20 @@ class ChargePlanner:
             want = self.settings["target_soc"]  # the own target is over: the normal one again
         else:
             return
+        if not self._limit_command_entities():
+            return
         limit = self.car_limit()
-        if limit is not None and abs(limit - min(max(want, 50.0), 100.0)) < 0.5:
+        entity_id = self._limit_entity()
+        st = self.hass.states.get(entity_id) if entity_id else None
+        low = finite(st.attributes.get("min", 50)) if st else 50.0
+        high = finite(st.attributes.get("max", 100)) if st else 100.0
+        if low is None or high is None or low > high:
+            low, high = 50.0, 100.0
+        expected = min(max(want, low), high)
+        step = finite(st.attributes.get("step")) if st else None
+        if step is not None and step > 1:
+            expected = min(low + math.ceil((expected - low) / step - 1e-9) * step, high)
+        if limit is not None and abs(limit - expected) < 0.5:
             self._limit_goal = want if self.deadline_target is not None else None
             return
         key = (round(want), self.deadline)
@@ -1802,7 +1836,7 @@ class ChargePlanner:
                     continue  # the driving until then needs the whole target tonight
                 # A forecast price with the safety margin: tonight charges a little more, and waiting must save
                 # even if the forecast was too low.
-                later_price = first.price * (1 + FORECAST_MARGIN) if first.estimated else first.price
+                later_price = first.price + abs(first.price) * FORECAST_MARGIN if first.estimated else first.price
                 cap = later_price if fixed is None else max(later_price, fixed)
                 below = plan_for(MODE_SMART, constraints, keep_plan=False, limit=(need, cap))
                 over_kwh = full.energy_kwh - below.energy_kwh
@@ -1814,7 +1848,7 @@ class ChargePlanner:
                                if w.kind == first.kind), None)
                 if window is None:
                     continue
-                saving = over_cost - over_kwh * (window.price * (1 + FORECAST_MARGIN) if window.estimated
+                saving = over_cost - over_kwh * (window.price + abs(window.price) * FORECAST_MARGIN if window.estimated
                                                  else window.price)
                 if saving < 0.5:
                     continue
@@ -1844,7 +1878,8 @@ class ChargePlanner:
         if use is None or self.trip_active or self.capacity <= 0:
             return None
         targets = getattr(self, "_later_targets", {})
-        base = plan_for(MODE_SMART, (Constraint(later[0], self.capped(targets.get(later[0]))),), keep_plan=False)
+        base = plan_for(MODE_SMART, (Constraint(later[0], self.capped(targets.get(later[0]))),), keep_plan=False,
+                        limit=False)
         if not base.blocks or not base.energy_kwh or base.cost is None:
             return None
         price_now = base.cost / base.energy_kwh
@@ -1856,12 +1891,12 @@ class ChargePlanner:
             if soc_then < floor:
                 break
             target = self.capped(targets.get(deadline))
-            plan = plan_for(MODE_SMART, (Constraint(deadline, target),), keep_plan=False)
+            plan = plan_for(MODE_SMART, (Constraint(deadline, target),), keep_plan=False, limit=False)
             if not plan.blocks or plan.cost is None or not plan.energy_kwh or plan.blocks[0].start < later[0]:
                 continue
             price = plan.cost / plan.energy_kwh
             saving = (price_now - price) * plan.energy_kwh
-            if price <= price_now * (1 - WAIT_MIN_SHARE) and saving >= WAIT_MIN_KR and (
+            if price <= price_now - abs(price_now) * WAIT_MIN_SHARE and saving >= WAIT_MIN_KR and (
                     best is None or saving > best["saving"]):
                 best = {"deadline": deadline, "target": target, "price": round(price, 4),
                         "price_now": round(price_now, 4), "saving": round(saving, 2),
@@ -1884,14 +1919,17 @@ class ChargePlanner:
 
     async def async_refresh_co2(self) -> None:
         """Fetch the grid's CO2 forecast (Denmark) for "prefer green power"."""
-        self.co2_area = grid_co2.price_area(*self._home())
-        if self.co2_area is None:
-            return
         try:
+            self.co2_area = grid_co2.price_area(*self._home())
+            if self.co2_area is None:
+                self.co2_updated = dt_util.utcnow()
+                return
             self.co2 = await grid_co2.async_fetch(async_get_clientsession(self.hass), self.co2_area, dt_util.now())
             self.co2_updated = dt_util.utcnow()
         except Exception as err:  # noqa: BLE001 - the plan goes on without the CO2 forecast
             _LOGGER.debug("CO2 forecast not available: %s", err)
+            # Back off 15 min on failure instead of hammering the API every minute.
+            self.co2_updated = dt_util.utcnow() - grid_co2.REFRESH + timedelta(minutes=15)
         finally:
             self._co2_task = None
         self.async_recalculate()

@@ -4,6 +4,59 @@ What changed in each version of EV Ledger. A new version in `manifest.json` on `
 with its section below as the release notes. Versions before 0.7.2: see the
 [releases](https://github.com/MRDonnii/evledger/releases).
 
+## [0.18.0-beta1] - 2026-12-06
+
+### Added
+- **Mercedes-Benz EQA in the model list** (`eqa_250` 66.5 kWh and `eqa_250_plus` 70.5 kWh) with NMC battery chemistry
+  and matching body artwork, so non-Tesla cars no longer fall back to Tesla defaults when configured.
+
+### Security & Safety
+- **WebSocket permission checks** on `evledger/history` and `evledger/chargers` (`POLICY_READ` + `cv.entity_id`) so
+  restricted Home Assistant users cannot query trip/charge history or trigger external charger lookups without entity
+  access.
+- **Options flow no longer returns saved API secrets in cleartext** (`ocm_api_key`, `monta_client_secret`,
+  `eco_movement_token`). Leaving a secret blank keeps the stored value; enter `-` to clear it.
+- **Broader diagnostics redaction** (`vin`, `address`, `street`, `city`, `home_location`, `entity_picture`, `note`,
+  `location_name`).
+- **Solar charging failsafes and guards**:
+  - `SolarCharging.apply()` now respects `MODE_MANUAL`, `car_present` and shared chargers so an unplugged car cannot
+    alter the current of another car charging on the same charger.
+  - Unavailable charger power or home-battery power sensors fail safe instead of inventing phantom surplus or draining
+    the home battery.
+  - Failed current or green-mode service calls roll back regulator state so the charger is never left stuck at 6 A, and
+    green-mode chargers will not start grid charging if switching to solar mode failed or was rate-limited.
+  - Added a 100 W step-up deadband on 1 A solar current increases to reduce constant toggling, and excluded
+    solar-throttled sessions from charging-power learning.
+  - Solar charging now respects NMC `top_up_soc` before the final top-up window.
+- **Charger command lock** (`asyncio.Lock` in `ChargerBackend`) prevents delayed `START`/`STOP` cloud calls from
+  overtaking each other.
+
+### Fixed
+- **Multi-brand & multi-car compatibility**:
+  - `SwitchBackend` now understands numeric AC coupler sensors (e.g. MercedesME 2020 `"0"`–`"4"`) and groups shared
+    chargers by the charger switch rather than per-car plug sensors.
+  - Guest cars on a shared charger are released after the plug-report grace period when the only car at home explicitly
+    reports unplugged.
+  - `CarRefresh` and `CarSources` now include the car's own configured integration platform dynamically, and
+    `TeslaCustomVehicleProvider` converts miles/meters and Fahrenheit automatically, handles case-insensitive charging
+    states and `binary_sensor` locks correctly.
+  - `car_limit()` and `_follow_car_limit()` now respect the entity's own `min`/`max`/`step` attributes (e.g. 10 % steps
+    on MercedesME 2020) and search across all devices of the same car.
+- **Winter DST (25-hour night) and negative prices**:
+  - Price parsing and timeline lookup now key slots in UTC while preserving local timezone info, keeping both `02:00`
+    hours on fall-back night; `next_deadline` and `fixed_window` compare in UTC with `fold` handling.
+  - Negative electricity prices and `0.0` cost no longer invert split-plan savings, forecast margins, cheaper-day
+    comparisons or `plan_saving()`.
+  - Firm trip constraints are no longer dropped behind an earlier price-limited departure.
+- **Storage, datetimes & notifications**:
+  - `EvLedgerStore.async_flush()` runs on unload to prevent delayed meter saves from overwriting newer data on reload;
+    corrupt individual records are skipped instead of breaking startup; `async_remove_entry()` removes stored data.
+  - Naive service datetimes are interpreted in local timezone before UTC conversion; `None`-safe parsing in
+    `_end_home_charge`.
+  - `heat_hold` now applies `price_factor` and excludes `MODE_SOLAR`; `MODE_SOLAR` no longer waits 10 min for price
+    slots after restart; invalid SoC readings (`< 0` / `> 100`) are ignored; CO2 API failures back off 15 min;
+    OpenChargeMap cache is bounded to 200 entries; phone notification answers clear alert tags in parallel.
+
 ## [0.17.1] - 2026-12-05
 
 ### Fixed

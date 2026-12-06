@@ -45,10 +45,10 @@ STROMLIGNING_TOMORROW = {"current_price_vat": "tomorrow_available_vat",
                          "spotprice_vat": "tomorrow_spotprice_vat",
                          "spotprice_ex_vat": "tomorrow_spotprice_ex_vat"}
 
-# EV Ledger's Tesla model keys → the card's body artwork.
+# EV Ledger's model keys → the card's body artwork.
 BODIES = (("model3_2023", "model_3_highland"), ("model3_2024", "model_3_highland"), ("model3", "model_3"),
           ("modely_2025", "model_y_juniper"), ("modely", "model_y"), ("models", "model_s"), ("modelx", "model_x"),
-          ("cybertruck", "cybertruck"))
+          ("cybertruck", "cybertruck"), ("eqa", "mercedes_eqa"))
 
 
 def smart_settings(entry: ConfigEntry) -> dict:
@@ -162,8 +162,9 @@ def ledger_vehicle(entry: ConfigEntry) -> vehicles.Vehicle | None:
         return None
     body = next((art for prefix, art in BODIES if str(key).startswith(prefix)), "model_3")
     label = str(data.get(CONF_MODEL_LABEL) or key)
+    family = vehicles.family_of(label) or ("" if str(key) == "custom" else "Tesla")
     return vehicles.Vehicle(
-        key=str(key), name=label, family=vehicles.family_of(label) or "Tesla",
+        key=str(key), name=label, family=family,
         capacity_kwh=float(data[CONF_BATTERY_CAPACITY_KWH]),
         consumption_wh_km=float(data.get(CONF_RATED_WH_PER_KM) or 0), range_km=0, body=body,
         chemistry=vehicles.LEDGER_CHEMISTRY.get(str(key)),

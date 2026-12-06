@@ -212,12 +212,14 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.store.async_upsert_charge(pending)
             if location_name and pending.latitude is not None and pending.longitude is not None:
                 # Named here: the next charge at this place gets its name and price per kWh by itself
+                unit_price = price / kwh if kwh and price >= 0 else None
                 await self.async_remember_place(location_name.strip(), pending.latitude, pending.longitude,
-                                                price / kwh if kwh else None, pending.operator, pending.station_kw)
+                                                unit_price, pending.operator, pending.station_kw)
         else:
+            started_utc = _to_utc(started_at) if started_at else now
             await self.store.async_upsert_charge(ChargeSession(
                 id=self.store.new_id(), location_kind=LOCATION_PUBLIC, provider="manual",
-                started_at=(started_at or now).isoformat(), ended_at=now.isoformat(), kwh=kwh, price=price,
+                started_at=started_utc.isoformat(), ended_at=now.isoformat(), kwh=kwh, price=price,
                 price_currency=self.currency, location_name=location_name, start_battery_pct=None,
                 end_battery_pct=None, needs_review=False, note=note, price_source="manual",
             ))
@@ -264,7 +266,7 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         operator's own price at its AFIR station, the operator's price set here, the default price."""
         if charge.latitude is not None and charge.longitude is not None:
             place = nearest_place(self.store.settings.get("places"), charge.latitude, charge.longitude)
-            if place is not None and place.get("price") is not None:
+            if place is not None and place.get("price") is not None and float(place["price"]) >= 0:
                 return float(place["price"]), "place"
         if (zone_price := self.zone_price(charge.zone)) is not None:
             return zone_price, "zone"
@@ -427,8 +429,9 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """The price per kWh the ledger would use at a station (a named place, the zone, the operator, the default),
         with the operator's normal and fast price."""
         lat, lon = station.get("latitude"), station.get("longitude")
-        place = nearest_place(self.store.settings.get("places"), lat, lon) if lat is not None else None
-        zone = zone_at(self.hass, lat, lon) if lat is not None else None
+        has_pos = lat is not None and lon is not None
+        place = nearest_place(self.store.settings.get("places"), lat, lon) if has_pos else None
+        zone = zone_at(self.hass, lat, lon) if has_pos else None
         zone_id = zone.entity_id if zone is not None and zone.entity_id != "zone.home" else None
         operator = station.get("operator")
         normal = self.operator_price(operator, None)
@@ -723,7 +726,7 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_change_tyres(self, set_id: str, at: datetime | None = None, odometer_km: float | None = None,
                                  note: str | None = None) -> TyreChange:
         """The set went on the car then (now without a time); the odometer is read from the trips when not given."""
-        when = dt_util.as_utc(at) if at else dt_util.utcnow()
+        when = _to_utc(at) if at else dt_util.utcnow()
         if tyre_logic.active_set(self.store.tyre_changes, when) == set_id:
             raise ValueError("already_mounted")
         change = TyreChange(id=self.store.new_id(), set_id=set_id, at=when.isoformat(),
@@ -745,9 +748,10 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if change is None:
             raise KeyError(change_id)
         if at is not None:
-            change.at = dt_util.as_utc(at).isoformat()
+            when_utc = _to_utc(at)
+            change.at = when_utc.isoformat()
             if odometer_km is None:
-                change.odometer_km = self._odometer_at(dt_util.as_utc(at))
+                change.odometer_km = self._odometer_at(when_utc)
         if odometer_km is not None:
             change.odometer_km = odometer_km
         if note is not None:
@@ -771,7 +775,7 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         depth = min(values) if values else mm
         if depth is None:
             raise ValueError("no_depth")
-        when = dt_util.as_utc(at) if at else dt_util.utcnow()
+        when = _to_utc(at) if at else dt_util.utcnow()
         reading = {"id": self.store.new_id(), "at": when.isoformat(), "mm": round(float(depth), 1),
                    "each": values or None,
                    "odometer_km": odometer_km if odometer_km is not None else self._odometer_at(when)}
@@ -1024,7 +1028,8 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         charge.kwh = total
         if start is not None and meter.get("day_kwh") is not None and meter.get("day"):
             midnight = _midnight(meter["day"])
-            if midnight is not None and charge.started_at and dt_util.parse_datetime(charge.started_at) < midnight:
+            started_dt = dt_util.parse_datetime(charge.started_at) if charge.started_at else None
+            if midnight is not None and started_dt is not None and _to_utc(started_dt) < midnight:
                 charge.midnight_at = midnight.isoformat()
                 charge.kwh_before_midnight = round(max(float(meter["day_kwh"]) - start, 0.0), 3)
 
@@ -1057,6 +1062,13 @@ class EvLedgerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             charge.price_currency,
             charge.price or 0,
         )
+
+
+def _to_utc(value: datetime) -> datetime:
+    """Attach the local time zone when a service datetime is naive, then convert to UTC."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=dt_util.get_default_time_zone())
+    return dt_util.as_utc(value)
 
 
 def _midnight(day: str) -> datetime | None:
